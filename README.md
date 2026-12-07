@@ -280,6 +280,38 @@ Build proofs with:
 cd proofs && lake build
 ```
 
+## Automatic Differentiation
+
+The epidemic quantities computed from a contact matrix can be differentiated with
+[ForwardDiff](https://github.com/JuliaDiff/ForwardDiff.jl),
+[ReverseDiff](https://github.com/JuliaDiff/ReverseDiff.jl) (with or without a compiled tape), 
+[Mooncake](https://github.com/chalk-lab/Mooncake.jl) and
+[Enzyme](https://github.com/EnzymeAD/Enzyme.jl) (forward and reverse mode). 
+The derivative rules are package extensions: they load when the AD package is loaded, and ContACT itself depends on none of them.
+
+```julia
+using ContACT, ForwardDiff
+
+cm = ↔(ContactMatrix([2.0 1.0 0.5; 1.0 3.0 1.0; 0.5 1.0 1.5], AgePartition([0, 18, 65]),
+                     [1000.0, 3000.0, 500.0]))
+
+# R₀ is linear in transmissibility, so this derivative is R₀ at transmissibility 1.
+ForwardDiff.derivative(β -> basic_reproduction_number(cm; transmissibility=β), 0.3)
+```
+
+These derivatives are tested on every backend listed above:
+
+| Quantity | Differentiated with respect to |
+|----------|--------------------------------|
+| `basic_reproduction_number` (R₀) | `transmissibility` |
+| `type_reproduction_number` | `transmissibility` |
+| `control_effort` | `transmissibility` |
+| `reduce_onto` | the entries of the next-generation matrix |
+
+R₀ and the type-reproduction number are spectral radii of a next-generation matrix `K`, not of the contact matrix. The spectral radius `ρ` of the contact matrix in the operator table is proportional to R₀, with `R₀ = transmissibility / recovery_rate · ρ`.
+
+These derivatives exist only where the dominant eigenvalue of `K` is real, positive and not repeated. Elsewhere ContACT throws an `ArgumentError` rather than return a wrong derivative.
+
 ## Installation
 
 ContACT is not yet on the General registry, so install it from the repository:
