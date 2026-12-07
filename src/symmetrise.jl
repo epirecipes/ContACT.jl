@@ -48,7 +48,7 @@ _symmetrise_mean(cm::ContactMatrix) =
 # Force an n×n `MeanContacts`-style matrix reciprocal against `pop`.
 function _symmetrise_at(M::AbstractMatrix{<:Real}, pop::AbstractVector{<:Real})
     n = size(M, 1)
-    M_sym = zeros(Float64, n, n)
+    M_sym = zeros(float(promote_type(eltype(M), eltype(pop))), n, n)
     for i in 1:n
         for j in 1:n
             # Total contacts from i→j and j→i, averaged

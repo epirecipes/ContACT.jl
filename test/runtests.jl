@@ -1935,6 +1935,16 @@ end
         G[e, e] = Yk' * W * Xk'
         G
     end
+    # R₀ of the symmetrised matrix as one contact rate varies, so the derivative passes
+    # through ↔ and through building a ContactMatrix.
+    function R0_sym(b, data)
+        M_b = data.M .+ b[1] .* data.E
+        basic_reproduction_number(↔(ContactMatrix(M_b, data.partition, data.population)))
+    end
+    # `b` is entry [1, 2]; at b = 1 the matrix is the one used for `cm` above.
+    sym_data = (M=[2.0 0.0 0.5; 1.0 3.0 1.0; 0.5 1.0 1.5], E=[0.0 1.0 0.0; 0.0 0.0 0.0; 0.0 0.0 0.0],
+                partition=AgePartition([0, 18, 65]), population=[1000.0, 3000.0, 500.0])
+    dR0_sym = (R0_sym([1.0 + 1e-6], sym_data) - R0_sym([1.0 - 1e-6], sym_data)) / 2e-6
     backends = [
         "ForwardDiff" => DI.AutoForwardDiff(),
         "ReverseDiff" => DI.AutoReverseDiff(),
@@ -1952,6 +1962,11 @@ end
         @test DI.gradient(Tr, backend, [0.1], DI.Constant(cm)) ≈ [dTr] rtol = 1e-6
         @test DI.gradient(effort, backend, [0.4], DI.Constant(cm_effort)) ≈ [0.6 * 14 / 1.6^2] rtol = 1e-10
         @test DI.gradient(reduced, backend, K4, DI.Constant(ι4)) ≈ gK4 rtol = 1e-10
+        # A ContactMatrix built inside the function holds constant data next to the
+        # differentiated matrix, so Enzyme needs runtime activity here.
+        sym_backend = backend isa DI.AutoEnzyme ?
+            DI.AutoEnzyme(mode=Enzyme.set_runtime_activity(backend.mode)) : backend
+        @test DI.gradient(R0_sym, sym_backend, [1.0], DI.Constant(sym_data)) ≈ [dR0_sym] rtol = 1e-6
     end
 end
 
