@@ -207,6 +207,12 @@ next-generation matrix.
 The target groups can be group indices, a Boolean mask, or group labels. The
 returned value is the spectral radius of the target-to-target next-generation
 operator after accounting for infections that pass through non-target groups.
+
+The type-reproduction number is defined only when the non-target groups cannot
+sustain transmission on their own, that is when the spectral radius of their
+block `K_oo` of the next-generation matrix is below 1. Otherwise no control
+applied to the target groups alone can stop the epidemic, and an
+`ArgumentError` is thrown.
 """
 function type_reproduction_number(cm::ContactMatrix, target_groups;
                                   transmissibility::Real=1,
@@ -226,9 +232,36 @@ function type_reproduction_number(cm::ContactMatrix, target_groups;
     Kto = K[target, other]
     Kot = K[other, target]
     Koo = K[other, other]
-    bridge = I - Koo
-    H = Ktt + Kto * (bridge \ Kot)
+    # `Koo` is nonnegative, so `ρ(Koo) < 1` exactly when elimination without row
+    # exchanges on `I - Koo` has only positive pivots. The same factorisation then
+    # solves for the infections passing through the non-target groups.
+    F = lu(I - Koo, NoPivot(); check=false)
+    issuccess(F) && all(>(0), diag(F.U)) || throw(ArgumentError(
+        "the non-target groups sustain transmission on their own (spectral radius of their " *
+        "next-generation block is at least 1), so the type-reproduction number is not defined"))
+    H = Ktt + Kto * _nopivot_lu_solve(F, Kot)
     _spectral_radius(H)
+end
+
+# Solves `A X = B` from `F = lu(A, NoPivot())` by forward and back substitution,
+# written in plain Julia so that AD packages differentiate it directly.
+function _nopivot_lu_solve(F::LU, B::AbstractMatrix)
+    A = F.factors
+    n = size(A, 1)
+    X = similar(B, promote_type(eltype(A), eltype(B)))
+    X .= B
+    for c in axes(X, 2)
+        for i in 1:n, k in 1:i-1
+            X[i, c] -= A[i, k] * X[k, c]
+        end
+        for i in n:-1:1
+            for k in i+1:n
+                X[i, c] -= A[i, k] * X[k, c]
+            end
+            X[i, c] /= A[i, i]
+        end
+    end
+    X
 end
 
 """

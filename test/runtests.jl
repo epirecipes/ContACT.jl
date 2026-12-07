@@ -1927,15 +1927,7 @@ end
         @test gradient ≈ gX rtol = 1e-10
         # R₀ is linear in transmissibility, so its derivative is R₀ at β = 1.
         @test DI.gradient(R0, backend, [0.3], DI.Constant(cm)) ≈ [basic_reproduction_number(cm)] rtol = 1e-10
-        if name == "Enzyme, forward mode"
-            # Fails inside `\` in `type_reproduction_number`, not in the rule:
-            # Julia's generic `\` has branches returning different factorisation
-            # types (LU for square matrices, pivoted QR otherwise), and Enzyme's
-            # forward mode cannot analyse the union, even though only LU runs here.
-            @test_broken DI.gradient(Tr, backend, [0.1], DI.Constant(cm)) ≈ [dTr] rtol = 1e-6
-        else
-            @test DI.gradient(Tr, backend, [0.1], DI.Constant(cm)) ≈ [dTr] rtol = 1e-6
-        end
+        @test DI.gradient(Tr, backend, [0.1], DI.Constant(cm)) ≈ [dTr] rtol = 1e-6
     end
 end
 
@@ -2496,29 +2488,52 @@ end
     end
 
     @testset "type_reproduction_number" begin
-        # Simple 2×2 next-gen matrix with known Tg
-        # K = transmissibility/recovery * M * diag(pop)/sum(pop)
+        # K = β·M, so the non-target block is K[2,2] = 2β and Tg is defined for β < 1/2,
+        # where Tg = K11 + K12·K21/(1 - K22) = 2β + β²/(1 - 2β).
         simple_M = [2.0 1.0; 1.0 2.0]
         simple_pop = [500.0, 500.0]
         simple_cm = ContactMatrix(simple_M, sep, simple_pop)
+        β = 0.25
 
         # Target group 1 only
-        Tg = type_reproduction_number(simple_cm, [1])
-        @test Tg > 0
-        @test isfinite(Tg)
+        Tg = type_reproduction_number(simple_cm, [1]; transmissibility=β)
+        @test Tg ≈ 2β + β^2 / (1 - 2β) rtol = 1e-12
 
-        # Target all groups → should equal R0
+        # Target all groups → should equal R0, with no condition on the other groups
         Tg_all = type_reproduction_number(simple_cm, [1, 2])
         R0_val = basic_reproduction_number(simple_cm)
         @test Tg_all ≈ R0_val
 
         # Boolean mask target
-        Tg_bool = type_reproduction_number(simple_cm, [true, false])
+        Tg_bool = type_reproduction_number(simple_cm, [true, false]; transmissibility=β)
         @test Tg_bool ≈ Tg
 
         # Label-based target
-        Tg_label = type_reproduction_number(simple_cm, ["low"])
+        Tg_label = type_reproduction_number(simple_cm, ["low"]; transmissibility=β)
         @test Tg_label ≈ Tg
+    end
+
+    @testset "type_reproduction_number needs ρ(K_oo) < 1" begin
+        simple_cm = ContactMatrix([2.0 1.0; 1.0 2.0], sep, [500.0, 500.0])
+        # K[2,2] = 2β: at the boundary and beyond the non-target group sustains
+        # transmission alone.
+        @test_throws ArgumentError type_reproduction_number(simple_cm, [1]; transmissibility=0.5)
+        @test_throws ArgumentError type_reproduction_number(simple_cm, [1]; transmissibility=1.0)
+        @test_throws ArgumentError control_effort(simple_cm, [1]; transmissibility=1.0)
+
+        # Every diagonal entry of K_oo = [0.5 0.8; 0.8 0.5] is below 1, but ρ(K_oo) = 1.3.
+        g3 = CategoricalPartition(:g, ["a", "b", "c"])
+        cm3 = ContactMatrix([1.0 0.1 0.1; 0.1 0.5 0.8; 0.1 0.8 0.5], g3, [1.0, 1.0, 1.0])
+        @test_throws ArgumentError type_reproduction_number(cm3, [1])
+        # Halving transmissibility gives ρ(K_oo) = 0.65; Tg is then defined and matches
+        # the formula computed with an explicit inverse.
+        K = next_generation_matrix(cm3; transmissibility=0.5)
+        Tg_expected = maximum(abs.(eigvals(K[1:1, 1:1] + K[1:1, 2:3] * inv(I - K[2:3, 2:3]) * K[2:3, 1:1])))
+        @test type_reproduction_number(cm3, [1]; transmissibility=0.5) ≈ Tg_expected rtol = 1e-12
+
+        # A zero non-target block is allowed: infections pass through it once.
+        cm0 = ContactMatrix([1.0 0.5 0.5; 0.5 0.0 0.0; 0.5 0.0 0.0], g3, [1.0, 1.0, 1.0])
+        @test type_reproduction_number(cm0, [1]) ≈ 1.5 rtol = 1e-12
     end
 
     @testset "control_threshold" begin
@@ -2536,14 +2551,14 @@ end
         simple_cm = ContactMatrix(simple_M, sep, simple_pop)
 
         # Manual computation
-        Tg = type_reproduction_number(simple_cm, [1])
+        Tg = type_reproduction_number(simple_cm, [1]; transmissibility=0.25)
         thresh = control_threshold(Tg)
         effort = control_effort(simple_cm, [1], thresh)
         @test effort ≈ thresh * 600.0 / 1000.0
         @test effort >= 0
 
         # Keyword form should match
-        effort_kw = control_effort(simple_cm, [1])
+        effort_kw = control_effort(simple_cm, [1]; transmissibility=0.25)
         @test effort_kw ≈ effort
     end
 
