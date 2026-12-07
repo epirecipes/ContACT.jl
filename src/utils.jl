@@ -304,8 +304,9 @@ reproduction number.
 function control_threshold(Tg::Real)
     isfinite(Tg) && Tg >= 0 ||
         throw(ArgumentError("type reproduction number must be finite and non-negative"))
-    Tg == 0 && return 0.0
-    max(0.0, 1.0 - inv(Float64(Tg)))
+    z = zero(float(Tg))
+    Tg == 0 && return z
+    max(z, 1 - inv(Tg))
 end
 
 """

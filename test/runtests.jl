@@ -1913,6 +1913,11 @@ end
     R0(b, cm) = basic_reproduction_number(cm; transmissibility=b[1])
     Tr(b, cm) = type_reproduction_number(cm, [1]; transmissibility=b[1])
     dTr = (Tr([0.1 + 1e-6], cm) - Tr([0.1 - 1e-6], cm)) / 2e-6
+    # With K = β·[2 1; 1 2] and target group 1, Tg = 2β + β²/(1 - 2β) and the effort is
+    # 0.6·(1 - 1/Tg); at β = 0.4, Tg = 1.6 and dTg/dβ = 14, so d(effort)/dβ = 0.6·14/1.6².
+    cm_effort = ContactMatrix([2.0 1.0; 1.0 2.0], CategoricalPartition(:sep, ["low", "high"]),
+                              [600.0, 400.0])
+    effort(b, cm) = control_effort(cm, [1]; transmissibility=b[1])
     backends = [
         "ForwardDiff" => DI.AutoForwardDiff(),
         "ReverseDiff" => DI.AutoReverseDiff(),
@@ -1928,6 +1933,7 @@ end
         # R₀ is linear in transmissibility, so its derivative is R₀ at β = 1.
         @test DI.gradient(R0, backend, [0.3], DI.Constant(cm)) ≈ [basic_reproduction_number(cm)] rtol = 1e-10
         @test DI.gradient(Tr, backend, [0.1], DI.Constant(cm)) ≈ [dTr] rtol = 1e-6
+        @test DI.gradient(effort, backend, [0.4], DI.Constant(cm_effort)) ≈ [0.6 * 14 / 1.6^2] rtol = 1e-10
     end
 end
 
@@ -2645,6 +2651,11 @@ end
         @test control_threshold(4.0) ≈ 0.75
         @test_throws ArgumentError control_threshold(-1.0)
         @test_throws ArgumentError control_threshold(Inf)
+        # An integer input still gives a float, and the threshold is differentiable:
+        # d/dTg (1 - 1/Tg) = 1/Tg² above Tg = 1, and 0 below it.
+        @test control_threshold(2) === 0.5
+        @test ForwardDiff.derivative(control_threshold, 2.0) ≈ 0.25 rtol = 1e-14
+        @test ForwardDiff.derivative(control_threshold, 0.5) == 0.0
     end
 
     @testset "control_effort" begin
