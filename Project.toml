@@ -23,7 +23,7 @@ ContACTChainRulesCoreExt = "ChainRulesCore"
 ContACTEnzymeCoreExt = "EnzymeCore"
 ContACTForwardDiffExt = "ForwardDiff"
 ContACTMooncakeExt = ["Mooncake", "ChainRulesCore"]
-ContACTReverseDiffExt = ["ReverseDiff", "ChainRulesCore"]
+ContACTReverseDiffExt = "ReverseDiff"
 
 [compat]
 Catlab = "0.16, 0.17"

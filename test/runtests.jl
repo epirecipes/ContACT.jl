@@ -1970,6 +1970,40 @@ end
     end
 end
 
+# A compiled ReverseDiff tape is recorded at one input and can be run at others. Each
+# function below is recorded at `x_record` and run at `x_run`, and the gradient must be
+# the one at `x_run`. DifferentiationInterface records and runs at the same point, so the
+# testset above cannot detect a gradient left over from recording.
+@testset "a compiled ReverseDiff tape gives the gradient at the point it is run at" begin
+    SR = ContACT._spectral_radius
+    X = [2.0 1.0 0.5; 0.3 3.0 1.0; 0.7 0.2 1.5]
+    cm = ↔(ContactMatrix([2.0 1.0 0.5; 1.0 3.0 1.0; 0.5 1.0 1.5], AgePartition([0, 18, 65]),
+                         [1000.0, 3000.0, 500.0]))
+    M = [2.0 0.0 0.5; 1.0 3.0 1.0; 0.5 1.0 1.5]
+    E = [0.0 1.0 0.0; 0.0 0.0 0.0; 0.0 0.0 0.0]
+    cases = [
+        # A tracked array, and a plain array of tracked numbers built from it.
+        "ρ(X)" => (SR, X, X .+ [0.5 0 0; 0 0 0.3; 0 0.2 0]),
+        "ρ(X .* X)" => (Y -> SR(Y .* Y), X, X .+ [0.5 0 0; 0 0 0.3; 0 0.2 0]),
+        # ρ depends nonlinearly on the input in both of these.
+        "R₀ of ↔ as one contact rate varies" =>
+            (b -> basic_reproduction_number(↔(ContactMatrix(M .+ b[1] .* E, cm.partition,
+                                                            cm.population))), [1.0], [1.6]),
+        "type reproduction number of two target groups" =>
+            (b -> type_reproduction_number(cm, [1, 2]; transmissibility=b[1]), [0.05], [0.08]),
+        "solve_final_size_scalar" => (p -> solve_final_size_scalar(p[1]), [2.0], [3.0]),
+        "solve_final_size_ext" => (p -> solve_final_size_ext(p[1], p[2]), [2.0, 0.3], [3.0, 0.1]),
+    ]
+    @testset "$name" for (name, (f, x_record, x_run)) in cases
+        tape = ReverseDiff.compile(ReverseDiff.GradientTape(f, x_record))
+        g = similar(x_run)
+        ReverseDiff.gradient!(g, tape, x_run)
+        @test g ≈ ForwardDiff.gradient(f, x_run) rtol = 1e-10
+        # The recording point is far enough away that its gradient is a different one.
+        @test !isapprox(ForwardDiff.gradient(f, x_record), ForwardDiff.gradient(f, x_run); rtol=1e-3)
+    end
+end
+
 # Removing groups from a next-generation matrix (`eliminate_groups`): identity,
 # composition, and the domain on which both routes of the composition are defined.
 @testset "eliminate_groups: identity, composition and domain" begin

@@ -1,21 +1,56 @@
 module ContACTReverseDiffExt
 
 using ContACT
-using ChainRulesCore
 using ReverseDiff
 
-# A tracked array uses the reverse rule in ContACTChainRulesCoreExt.
-ReverseDiff.@grad_from_chainrules ContACT._spectral_radius(X::ReverseDiff.TrackedArray)
+# The spectral radius is recorded as one instruction. Its derivative is `v uᵀ`, from the
+# dominant eigenvectors (see `ContACT._dominant_eigentriple`), which the instruction keeps
+# in its cache. Running the tape forward recomputes the value and the eigenvectors at the
+# current input, so a compiled tape gives the gradient at the point it is run at, not at
+# the point it was recorded at. One method covers both a tracked array and a plain array
+# of tracked numbers, as built by `next_generation_matrix` from a tracked transmissibility.
+const _SR = typeof(ContACT._spectral_radius)
 
-# A plain array of tracked numbers, as built by `next_generation_matrix` from a tracked
-# transmissibility, cannot use that rule. Its derivative is `v uᵀ` (see
-# `ContACT._dominant_eigentriple`), recorded by adding `Σ v_i u_j (X_ij - X⁰_ij)` to `ρ`:
-# that sum has value exactly zero and gradient `v uᵀ`. `X0` is built with a
-# comprehension because broadcasting over tracked numbers produces a tracked array.
 function ContACT._spectral_radius(X::AbstractMatrix{<:ReverseDiff.TrackedReal})
-    X0 = [ReverseDiff.value(x) for x in X]
-    ρ, u, v = ContACT._dominant_eigentriple(X0)
-    ρ + sum(v[i] * u[j] * (X[i, j] - X0[i, j]) for i in axes(X, 1), j in axes(X, 2))
+    tp = ReverseDiff.tape(X)
+    ρ, u, v = ContACT._dominant_eigentriple(ReverseDiff.value(X))
+    out = ReverseDiff.track(ρ, tp)
+    ReverseDiff.record!(tp, ReverseDiff.SpecialInstruction, ContACT._spectral_radius,
+                        X, out, Ref((u, v)))
+    out
 end
+
+@noinline function ReverseDiff.special_forward_exec!(
+        instruction::ReverseDiff.SpecialInstruction{_SR})
+    X = instruction.input
+    ReverseDiff.pull_value!(X)
+    ρ, u, v = ContACT._dominant_eigentriple(ReverseDiff.value(X))
+    ReverseDiff.value!(instruction.output, ρ)
+    instruction.cache[] = (u, v)
+    nothing
+end
+
+@noinline function ReverseDiff.special_reverse_exec!(
+        instruction::ReverseDiff.SpecialInstruction{_SR})
+    output = instruction.output
+    u, v = instruction.cache[]
+    ReverseDiff.increment_deriv!(instruction.input, ReverseDiff.deriv(output) .* v .* transpose(u))
+    ReverseDiff.unseed!(output)
+    nothing
+end
+
+# The final-size solvers find a root by bisection. Recorded operation by operation, the
+# bisection's result would be stored on the tape as a constant, and a compiled tape
+# replayed at another point would reuse it. `ForwardOptimize` records each solver as one
+# instruction, recomputed with ForwardDiff whenever the tape is run.
+const _TR = ReverseDiff.TrackedReal
+ContACT.solve_final_size_scalar(α::_TR) =
+    ReverseDiff.ForwardOptimize(ContACT.solve_final_size_scalar)(α)
+ContACT.solve_final_size_ext(α::_TR, γ::Real) =
+    ReverseDiff.ForwardOptimize(ContACT.solve_final_size_ext)(α, γ)
+ContACT.solve_final_size_ext(α::Real, γ::_TR) =
+    ReverseDiff.ForwardOptimize(ContACT.solve_final_size_ext)(α, γ)
+ContACT.solve_final_size_ext(α::_TR, γ::_TR) =
+    ReverseDiff.ForwardOptimize(ContACT.solve_final_size_ext)(α, γ)
 
 end

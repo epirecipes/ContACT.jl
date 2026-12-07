@@ -21,28 +21,16 @@ K[target, source]).
 
 Compute tₐ, the largest solution to `1 - t = exp(-α·t)` in [0,1].
 
-Returns 0 when α ≤ 1 (subcritical). For α > 1, uses bisection on the
-unique positive root.
+Returns 0 when α ≤ 1 (subcritical). For α > 1, finds the unique positive root by
+bisection and refines it with one Newton step.
+
+Differentiable with respect to `α` by automatic differentiation, except at `α = 1`,
+where the final size has a kink.
 """
 function solve_final_size_scalar(α::Real)
-    α = Float64(α)
     isfinite(α) && α >= 0 || throw(ArgumentError("α must be finite and non-negative"))
-    α <= 1.0 && return 0.0
-
-    # f(t) = 1 - t - exp(-αt); f(0)=0, f(ε)>0 for small ε when α>1, f(1)<0
-    # The positive root is in (0, 1).
-    lo, hi = 1e-10, 1.0 - 1e-15
-    for _ in 1:100
-        mid = (lo + hi) / 2
-        val = 1.0 - mid - exp(-α * mid)
-        if val > 0
-            lo = mid
-        else
-            hi = mid
-        end
-        (hi - lo) < 1e-14 && break
-    end
-    (lo + hi) / 2
+    α <= 1 && return zero(float(α))
+    _final_size_newton_step(_final_size_bisection(α, zero(α), 1e-10, 1.0 - 1e-15), α, zero(α))
 end
 
 """
@@ -52,10 +40,12 @@ Compute t_{α,γ}, the largest solution to `t = 1 - exp(-α·t - γ)` in [0,1].
 
 This extends the basic final-size equation with an external force of infection γ.
 For γ = 0, this reduces to `solve_final_size_scalar(α)`.
+
+Differentiable with respect to `α` and `γ` by automatic differentiation, except at
+`α = 1, γ = 0`. At `γ = 0` the derivative with respect to `γ` is the one-sided
+derivative from `γ > 0`.
 """
 function solve_final_size_ext(α::Real, γ::Real)
-    α = Float64(α)
-    γ = Float64(γ)
     isfinite(α) && α >= 0 || throw(ArgumentError("α must be finite and non-negative"))
     isfinite(γ) && γ >= 0 || throw(ArgumentError("γ must be finite and non-negative"))
 
@@ -64,16 +54,23 @@ function solve_final_size_ext(α::Real, γ::Real)
     # g(1) = 1 - exp(-α - γ) - 1 = -exp(-α - γ) < 0
     # When γ > 0, there is always a positive root.
     # When γ = 0 and α ≤ 1, only root is 0.
-    if γ == 0.0
-        return solve_final_size_scalar(α)
+    if γ == 0
+        α == 1 && return zero(float(α + γ))
+        t = α < 1 ? 0.0 : _final_size_bisection(α, γ, 1e-10, 1.0 - 1e-15)
+    else
+        # With γ > 0, g(0) > 0 and g(1) < 0, so root in (0,1)
+        t = _final_size_bisection(α, γ, 0.0, 1.0)
     end
+    _final_size_newton_step(t, α, γ)
+end
 
-    # With γ > 0, g(0) > 0 and g(1) < 0, so root in (0,1)
-    lo, hi = 0.0, 1.0
+# Bisection for the root of `g(t) = 1 - exp(-α·t - γ) - t` in `[lo, hi]`, where
+# `g(lo) > 0 > g(hi)`. The midpoints are plain floats, so automatic differentiation
+# sees the result as a constant; `_final_size_newton_step` supplies the derivative.
+function _final_size_bisection(α::Real, γ::Real, lo::Float64, hi::Float64)
     for _ in 1:100
         mid = (lo + hi) / 2
-        val = 1.0 - exp(-α * mid - γ) - mid
-        if val > 0
+        if 1 - exp(-α * mid - γ) - mid > 0
             lo = mid
         else
             hi = mid
@@ -81,6 +78,15 @@ function solve_final_size_ext(α::Real, γ::Real)
         (hi - lo) < 1e-14 && break
     end
     (lo + hi) / 2
+end
+
+# One Newton step on `g(t) = 1 - exp(-α·t - γ) - t` from a root `t` found numerically.
+# Since `g(t) ≈ 0`, the derivative of the result with respect to `α` and `γ` is the one
+# the implicit function theorem gives, `-g_α / g_t`, whatever derivative automatic
+# differentiation assigns to `t` itself. This holds for first derivatives only.
+function _final_size_newton_step(t, α::Real, γ::Real)
+    e = exp(-α * t - γ)
+    t - (1 - e - t) / (α * e - 1)
 end
 
 """
@@ -282,9 +288,8 @@ end
 
 # κ(x) = max(0, x - 1 - log(x)), auxiliary for final-size bounds
 function κ(x::Real)
-    x = Float64(x)
-    x <= 1.0 && return 0.0
-    x - 1.0 - log(x)
+    x <= 1 && return zero(float(x))
+    x - 1 - log(x)
 end
 
 """
