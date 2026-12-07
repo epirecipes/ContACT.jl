@@ -215,20 +215,22 @@ The rows and columns of `H` are the kept groups in increasing order of their ind
 in `K`, so group indices change: kept group `j` of `K` is group
 `count(<=(j), kept)` of `H`.
 
-`K` must be square, finite and nonnegative. The sum over chains converges, and the
-result is defined, only when the eliminated groups cannot sustain transmission on
-their own, that is when the spectral radius of `K_ee` is below 1; otherwise an
-`ArgumentError` is thrown.
+`K` must be square, finite and nonnegative. The series `Σₙ K_eeⁿ` converges exactly
+when the spectral radius of `K_ee` is below 1, that is when the eliminated groups
+cannot sustain transmission on their own, and the result is defined only then;
+otherwise an `ArgumentError` is thrown. The order in which `groups` are listed does
+not affect the result.
 
-Eliminating no groups returns a copy of `K`. Eliminating a set `A` and then a set
-`B` gives the same matrix as eliminating `A ∪ B` at once, with `B` given in the
-indices of the intermediate matrix. The two routes are defined for the same inputs.
+Eliminating no groups returns a copy of `K`. Elimination is functorial along
+inclusions of the kept groups, as a partial operation: eliminating a set `A` and then
+a set `B` (given in the indices of the intermediate matrix) is defined exactly when
+eliminating `A ∪ B` at once is, and gives the same matrix.
 """
 function eliminate_groups(K::AbstractMatrix{<:Real}, groups::AbstractVector{<:Integer})
     n = LinearAlgebra.checksquare(K)
     all(x -> isfinite(x) && x >= 0, K) ||
         throw(ArgumentError("next-generation matrix must be finite and non-negative"))
-    eliminated = collect(Int, groups)
+    eliminated = sort!(collect(Int, groups))
     allunique(eliminated) || throw(ArgumentError("groups to eliminate must be distinct"))
     all(in(1:n), eliminated) ||
         throw(ArgumentError("groups to eliminate must be indices between 1 and $n"))
@@ -261,7 +263,10 @@ The type-reproduction number is defined only when the non-target groups cannot
 sustain transmission on their own, that is when the spectral radius of their
 block `K_oo` of the next-generation matrix is below 1. Otherwise no control
 applied to the target groups alone can stop the epidemic, and an
-`ArgumentError` is thrown.
+`ArgumentError` is thrown. When it is defined, the epidemic is below threshold (the
+spectral radius of the whole next-generation matrix is below 1) exactly when the
+type-reproduction number is below 1, which is what makes it a threshold for
+targeted control.
 """
 function type_reproduction_number(cm::ContactMatrix, target_groups;
                                   transmissibility::Real=1,

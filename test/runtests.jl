@@ -1968,6 +1968,7 @@ end
         n_defined = 0
         n_undefined = 0
         domain_disagreements = 0
+        n_reordered = 0
         max_relative_error = 0.0
         attempt(f) = try
             f()
@@ -1985,6 +1986,11 @@ end
             # B in the indices of the intermediate matrix, as the docstring states.
             kept_after_A = setdiff(1:n, A)
             B_intermediate = [count(<=(j), kept_after_A) for j in B]
+            # eliminate_groups factorises its groups in sorted order, so the joint route
+            # factorises `A ∪ B` in a different order from the stepwise route whenever
+            # sorting changes `[A; B]`. Agreement then rests on the domain theorem, not on
+            # the two factorisations performing the same arithmetic.
+            n_reordered += sort([A; B]) != [A; B]
             joint = attempt(() -> eliminate_groups(K, [A; B]))
             stepwise = attempt(() -> eliminate_groups(eliminate_groups(K, A), B_intermediate))
             if (joint === nothing) != (stepwise === nothing)
@@ -1999,6 +2005,7 @@ end
         end
         @test domain_disagreements == 0
         @test max_relative_error < 1e-10
+        @test n_reordered > 1500
         # Both sides of the domain boundary are exercised.
         @test n_defined > 200
         @test n_undefined > 200
@@ -2016,6 +2023,20 @@ end
         # Eliminating every group leaves an empty matrix when ρ(K) < 1.
         @test size(eliminate_groups([0.2 0.1; 0.3 0.4], [1, 2])) == (0, 0)
         @test_throws ArgumentError eliminate_groups([2.0 0.1; 0.3 0.4], [1, 2])
+        # Group 2 sustains transmission on its own but no chain from group 1 reaches it,
+        # so the chains from group 1 alone would sum to a finite 1 + 0.4·0.7/0.5. The
+        # function still throws, because ρ(K_ee) = 2 is the domain stated.
+        @test_throws ArgumentError eliminate_groups([1.0 0.0 0.4; 0.0 2.0 0.0; 0.7 0.0 0.5], [2, 3])
+    end
+
+    @testset "the order in which groups are listed does not change the result" begin
+        rng = Random.MersenneTwister(7)
+        for _ in 1:200
+            n = rand(rng, 3:7)
+            K = rand(rng, n, n) .* (0.4 / n)
+            groups = Random.randperm(rng, n)[1:rand(rng, 1:n-1)]
+            @test eliminate_groups(K, groups) == eliminate_groups(K, reverse(groups))
+        end
     end
 
     @testset "invalid inputs are rejected" begin
