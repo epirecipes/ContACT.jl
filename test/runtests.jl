@@ -1918,6 +1918,23 @@ end
     cm_effort = ContactMatrix([2.0 1.0; 1.0 2.0], CategoricalPartition(:sep, ["low", "high"]),
                               [600.0, 400.0])
     effort(b, cm) = control_effort(cm, [1]; transmissibility=b[1])
+    # Σ W∘H for H = reduce_onto(K, ι), with ι = [4, 1] keeping groups 4 and 1 in that
+    # order. With X = (I - K_ee)⁻¹ K_ek and Y = K_ke (I - K_ee)⁻¹, the gradient is W on
+    # the kept block, W Xᵀ and Yᵀ W on the off-diagonal blocks, and Yᵀ W Xᵀ on K_ee.
+    K4 = [0.2 0.5 0.1 0.0; 0.1 0.3 0.4 0.2; 0.3 0.6 0.1 0.0; 0.0 0.2 0.3 0.4]
+    ι4 = FinFunction([4, 1], 4)
+    reduced(K, ι) = sum(reduce_onto(K, ι) .* [1.0 2.0; 3.0 4.0])
+    gK4 = let k = [4, 1], e = [2, 3], W = [1.0 2.0; 3.0 4.0]
+        A = I - K4[e, e]
+        Xk = A \ K4[e, k]
+        Yk = K4[k, e] / A
+        G = zeros(4, 4)
+        G[k, k] = W
+        G[k, e] = W * Xk'
+        G[e, k] = Yk' * W
+        G[e, e] = Yk' * W * Xk'
+        G
+    end
     backends = [
         "ForwardDiff" => DI.AutoForwardDiff(),
         "ReverseDiff" => DI.AutoReverseDiff(),
@@ -1934,6 +1951,7 @@ end
         @test DI.gradient(R0, backend, [0.3], DI.Constant(cm)) ≈ [basic_reproduction_number(cm)] rtol = 1e-10
         @test DI.gradient(Tr, backend, [0.1], DI.Constant(cm)) ≈ [dTr] rtol = 1e-6
         @test DI.gradient(effort, backend, [0.4], DI.Constant(cm_effort)) ≈ [0.6 * 14 / 1.6^2] rtol = 1e-10
+        @test DI.gradient(reduced, backend, K4, DI.Constant(ι4)) ≈ gK4 rtol = 1e-10
     end
 end
 
@@ -2057,6 +2075,105 @@ end
               ContACT._spectral_radius(eliminate_groups(K, [2, 3])) rtol = 1e-14
         @test type_reproduction_number(cm3, [3, 1]; transmissibility=0.5) ≈
               ContACT._spectral_radius(eliminate_groups(K, [2])) rtol = 1e-14
+    end
+end
+
+# Reducing a next-generation matrix along an injection of groups (`reduce_onto`), with
+# the injection as a Catlab `FinFunction` that records which group of `K` each group of
+# the result is.
+@testset "reduce_onto: identity, composition along FinFunctions, and guards" begin
+    using Random
+    attempt(f) = try
+        f()
+    catch err
+        err isa ArgumentError || rethrow()
+        nothing
+    end
+
+    @testset "kept_inclusion reproduces eliminate_groups exactly" begin
+        @test collect(kept_inclusion(5, [4, 2])) == [1, 3, 5]
+        @test length(codom(kept_inclusion(5, [4, 2]))) == 5
+        rng = Random.MersenneTwister(11)
+        disagreements = 0
+        for _ in 1:500
+            n = rand(rng, 2:6)
+            K = rand(rng, n, n) .* (1.2 * rand(rng))
+            groups = Random.randperm(rng, n)[1:rand(rng, 0:n)]
+            a = attempt(() -> eliminate_groups(K, groups))
+            b = attempt(() -> reduce_onto(K, kept_inclusion(n, groups)))
+            disagreements += (a === nothing) != (b === nothing) ||
+                             (a !== nothing && a != b)
+        end
+        @test disagreements == 0
+    end
+
+    @testset "the identity and bijections only relabel" begin
+        K = [0.2 0.5 0.0; 0.1 0.3 0.4; 0.0 0.6 0.1]
+        H = reduce_onto(K, FinFunction([1, 2, 3], 3))
+        @test H == K
+        H[1, 1] = 9.0
+        @test K[1, 1] == 0.2
+        σ = [3, 1, 2]
+        @test reduce_onto(K, FinFunction(σ, 3)) == K[σ, σ]
+    end
+
+    @testset "the order of the result's groups is set by ι" begin
+        K = [0.2 0.5 0.1 0.0; 0.1 0.3 0.4 0.2; 0.3 0.6 0.1 0.0; 0.0 0.2 0.3 0.4]
+        # Groups 4 and 1 of K, in that order; groups 2 and 3 are eliminated.
+        @test reduce_onto(K, FinFunction([4, 1], 4)) ≈
+              eliminate_groups(K, [2, 3])[[2, 1], [2, 1]] rtol = 1e-14
+    end
+
+    @testset "reducing along ι then κ equals reducing along ι ∘ κ, on the same domain" begin
+        rng = Random.MersenneTwister(2027)
+        n_defined = 0
+        n_undefined = 0
+        n_unordered = 0
+        domain_disagreements = 0
+        max_relative_error = 0.0
+        for _ in 1:2000
+            n = rand(rng, 3:7)
+            K = rand(rng, n, n) .* (rand(rng, n, n) .< 0.7) .* (1.5 * rand(rng))
+            k = rand(rng, 1:n-1)
+            ι = FinFunction(Random.randperm(rng, n)[1:k], n)
+            κ = FinFunction(Random.randperm(rng, k)[1:rand(rng, 0:k-1)], k)
+            composite = compose[SkelFinSet()](κ, ι)
+            @assert composite isa FinFunction && collect(composite) == collect(ι)[collect(κ)]
+            n_unordered += !issorted(collect(ι)) || !issorted(collect(κ))
+            joint = attempt(() -> reduce_onto(K, composite))
+            stepwise = attempt(() -> reduce_onto(reduce_onto(K, ι), κ))
+            if (joint === nothing) != (stepwise === nothing)
+                domain_disagreements += 1
+            elseif joint === nothing
+                n_undefined += 1
+            else
+                n_defined += 1
+                max_relative_error = max(max_relative_error,
+                                         norm(stepwise - joint) / max(1.0, norm(joint)))
+            end
+        end
+        @test domain_disagreements == 0
+        @test max_relative_error < 1e-10
+        # Most cases use injections that are not in increasing order, which the
+        # integer interface cannot express.
+        @test n_unordered > 1000
+        @test n_defined > 200
+        @test n_undefined > 200
+    end
+
+    @testset "invalid injections are rejected" begin
+        K = [0.2 0.5 0.1; 0.1 0.3 0.4; 0.3 0.6 0.1]
+        @test_throws ArgumentError reduce_onto(K, FinFunction([1, 1], 3))
+        # Catlab accepts a FinFunction whose values leave its codomain.
+        @test_throws ArgumentError reduce_onto(K, FinFunction([1, 4], 3))
+        @test_throws ArgumentError reduce_onto(K, FinFunction([1, 2], 4))
+        @test_throws ArgumentError reduce_onto([0.2 -0.5; 0.1 0.3], FinFunction([1], 2))
+        @test_throws DimensionMismatch reduce_onto(K[1:2, :], FinFunction([1], 3))
+        @test_throws ArgumentError reduce_onto([0.3 0.2; 0.1 1.0], FinFunction([1], 2))
+        # Julia's own ∘ gives a ComposedFunction, which is not a FinFunction.
+        @test_throws MethodError reduce_onto(K, FinFunction([1, 3], 3) ∘ FinFunction([2], 2))
+        @test_throws ArgumentError kept_inclusion(3, [1, 1])
+        @test_throws ArgumentError kept_inclusion(3, [4])
     end
 end
 

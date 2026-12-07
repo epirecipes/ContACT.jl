@@ -213,7 +213,8 @@ generations in the eliminated groups.
 
 The rows and columns of `H` are the kept groups in increasing order of their index
 in `K`, so group indices change: kept group `j` of `K` is group
-`count(<=(j), kept)` of `H`.
+`count(<=(j), kept)` of `H`. [`kept_inclusion`](@ref) gives this correspondence as a
+`FinFunction`, and [`reduce_onto`](@ref) reduces along any injection of groups.
 
 `K` must be square, finite and nonnegative. The series `Σₙ K_eeⁿ` converges exactly
 when the spectral radius of `K_ee` is below 1, that is when the eliminated groups
@@ -227,14 +228,85 @@ a set `B` (given in the indices of the intermediate matrix) is defined exactly w
 eliminating `A ∪ B` at once is, and gives the same matrix.
 """
 function eliminate_groups(K::AbstractMatrix{<:Real}, groups::AbstractVector{<:Integer})
+    n = _check_next_generation_matrix(K)
+    eliminated = sort!(_checked_groups(groups, n))
+    _eliminate(K, setdiff(1:n, eliminated), eliminated)
+end
+
+"""
+    kept_inclusion(n, groups)
+
+The inclusion of the groups that [`eliminate_groups`](@ref) keeps, as a Catlab
+`FinFunction` from the kept groups into the `n` groups of the next-generation
+matrix. Its values are the kept groups in increasing order, so
+`reduce_onto(K, kept_inclusion(n, groups))` equals `eliminate_groups(K, groups)`, and
+`kept_inclusion(n, groups)(a)` is the group of `K` that group `a` of the result counts.
+"""
+function kept_inclusion(n::Integer, groups::AbstractVector{<:Integer})
+    n >= 0 || throw(ArgumentError("number of groups must be non-negative"))
+    FinFunction(setdiff(1:n, _checked_groups(groups, n)), n)
+end
+
+"""
+    reduce_onto(K, ι::FinFunction)
+
+Reduce the next-generation matrix `K` onto the groups in the image of the injection
+`ι`, counting every chain of infection that passes through the other groups. The
+result `H` is indexed by the domain of `ι`: `H[a, b]` counts the infections in group
+`ι(a)` of `K` caused by an infection in group `ι(b)`, directly or through any number
+of generations in the groups outside the image of `ι`. The order of `H`'s groups is
+therefore set by `ι`, and `ι` records which group of `K` each of them is.
+
+The codomain of `ι` must have one element per group of `K`, and `ι` must be
+injective. As for [`eliminate_groups`](@ref), the result is defined only when the
+spectral radius of the block of `K` outside the image of `ι` is below 1; otherwise an
+`ArgumentError` is thrown.
+
+Reducing along the identity returns a copy of `K`, and reducing along a bijection
+`σ` returns `K[σ, σ]`. Reducing along `ι` and then along `κ` is defined exactly when
+reducing along their composite is, and gives the same matrix:
+
+    reduce_onto(reduce_onto(K, ι), κ) ≈ reduce_onto(K, compose[SkelFinSet()](κ, ι))
+
+In Catlab 0.17, compose `FinFunction`s with `compose[SkelFinSet()](κ, ι)`, which is
+`ι ∘ κ`: Julia's own `ι ∘ κ` returns a `ComposedFunction`, not a `FinFunction`.
+"""
+function reduce_onto(K::AbstractMatrix{<:Real}, ι::FinFunction)
+    n = _check_next_generation_matrix(K)
+    kept = _injection_values(ι, n)
+    _eliminate(K, kept, setdiff(1:n, kept))
+end
+
+# The values of the injection `ι` into `1:n`, checked. This is index bookkeeping with
+# no derivative, and the Enzyme extension declares it inactive.
+function _injection_values(ι::FinFunction, n::Int)
+    length(codom(ι)) == n || throw(ArgumentError(
+        "the codomain of ι has $(length(codom(ι))) elements but K has $n groups"))
+    kept = convert(Vector{Int}, collect(ι))::Vector{Int}
+    # Catlab does not check that a FinFunction's values lie in its codomain.
+    all(in(1:n), kept) || throw(ArgumentError("ι takes values outside 1:$n"))
+    allunique(kept) || throw(ArgumentError("ι must be injective"))
+    kept
+end
+
+function _check_next_generation_matrix(K::AbstractMatrix{<:Real})
     n = LinearAlgebra.checksquare(K)
     all(x -> isfinite(x) && x >= 0, K) ||
         throw(ArgumentError("next-generation matrix must be finite and non-negative"))
-    eliminated = sort!(collect(Int, groups))
-    allunique(eliminated) || throw(ArgumentError("groups to eliminate must be distinct"))
-    all(in(1:n), eliminated) ||
+    n
+end
+
+function _checked_groups(groups::AbstractVector{<:Integer}, n::Integer)
+    checked = collect(Int, groups)
+    allunique(checked) || throw(ArgumentError("groups to eliminate must be distinct"))
+    all(in(1:n), checked) ||
         throw(ArgumentError("groups to eliminate must be indices between 1 and $n"))
-    kept = setdiff(1:n, eliminated)
+    checked
+end
+
+# `K[kept, kept] + K[kept, eliminated] (I - K[eliminated, eliminated])⁻¹ K[eliminated, kept]`,
+# with the rows and columns of the result in the order of `kept`.
+function _eliminate(K::AbstractMatrix{<:Real}, kept::Vector{Int}, eliminated::Vector{Int})
     isempty(eliminated) && return K[kept, kept]
 
     # `K_ee` is nonnegative, so its spectral radius is below 1 exactly when

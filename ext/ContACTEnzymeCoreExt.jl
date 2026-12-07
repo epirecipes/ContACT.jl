@@ -10,6 +10,10 @@ using LinearAlgebra: dot
 
 const SpectralRadius = Const{typeof(ContACT._spectral_radius)}
 
+# Reading the groups out of a Catlab `FinFunction` is index bookkeeping with no
+# derivative. Enzyme cannot see this through Catlab's internals on its own.
+EnzymeRules.inactive(::typeof(ContACT._injection_values), args...) = nothing
+
 function EnzymeRules.forward(config::EnzymeRules.FwdConfig, ::SpectralRadius,
                              ::Type{RT}, X::Annotation{<:AbstractMatrix{<:Real}}) where {RT}
     ρ, u, v = ContACT._dominant_eigentriple(X.val)
