@@ -199,6 +199,54 @@ function assortativity_index(cm::ContactMatrix)
 end
 
 """
+    eliminate_groups(K, groups)
+
+Remove `groups` from the next-generation matrix `K`, counting every chain of
+infection that passes through them. Returns
+
+    H = K_kk + K_ke (I - K_ee)⁻¹ K_ek
+
+where `k` are the groups kept and `e` the groups eliminated. Since
+`(I - K_ee)⁻¹ = Σₙ K_eeⁿ`, `H[i, j]` counts the infections in kept group `i`
+caused by an infection in kept group `j`, directly or through any number of
+generations in the eliminated groups.
+
+The rows and columns of `H` are the kept groups in increasing order of their index
+in `K`, so group indices change: kept group `j` of `K` is group
+`count(<=(j), kept)` of `H`.
+
+`K` must be square, finite and nonnegative. The sum over chains converges, and the
+result is defined, only when the eliminated groups cannot sustain transmission on
+their own, that is when the spectral radius of `K_ee` is below 1; otherwise an
+`ArgumentError` is thrown.
+
+Eliminating no groups returns a copy of `K`. Eliminating a set `A` and then a set
+`B` gives the same matrix as eliminating `A ∪ B` at once, with `B` given in the
+indices of the intermediate matrix. The two routes are defined for the same inputs.
+"""
+function eliminate_groups(K::AbstractMatrix{<:Real}, groups::AbstractVector{<:Integer})
+    n = LinearAlgebra.checksquare(K)
+    all(x -> isfinite(x) && x >= 0, K) ||
+        throw(ArgumentError("next-generation matrix must be finite and non-negative"))
+    eliminated = collect(Int, groups)
+    allunique(eliminated) || throw(ArgumentError("groups to eliminate must be distinct"))
+    all(in(1:n), eliminated) ||
+        throw(ArgumentError("groups to eliminate must be indices between 1 and $n"))
+    kept = setdiff(1:n, eliminated)
+    isempty(eliminated) && return K[kept, kept]
+
+    # `K_ee` is nonnegative, so its spectral radius is below 1 exactly when
+    # elimination without row exchanges on `I - K_ee` has only positive pivots. The
+    # same factorisation then solves for the chains through the eliminated groups.
+    F = lu(I - K[eliminated, eliminated], NoPivot(); check=false)
+    issuccess(F) && all(>(0), diag(F.U)) || throw(ArgumentError(
+        "the eliminated groups sustain transmission on their own (the spectral radius of " *
+        "their block of the next-generation matrix is at least 1), so the chains of " *
+        "infection through them do not converge"))
+    K[kept, kept] + K[kept, eliminated] * _nopivot_lu_solve(F, K[eliminated, kept])
+end
+
+"""
     type_reproduction_number(cm, target_groups; transmissibility=1, recovery_rate=1)
 
 Compute the type-reproduction number for a targeted set of groups using the
@@ -206,7 +254,8 @@ next-generation matrix.
 
 The target groups can be group indices, a Boolean mask, or group labels. The
 returned value is the spectral radius of the target-to-target next-generation
-operator after accounting for infections that pass through non-target groups.
+operator after accounting for infections that pass through non-target groups,
+which is [`eliminate_groups`](@ref) applied to the non-target groups.
 
 The type-reproduction number is defined only when the non-target groups cannot
 sustain transmission on their own, that is when the spectral radius of their
@@ -222,25 +271,7 @@ function type_reproduction_number(cm::ContactMatrix, target_groups;
         recovery_rate=recovery_rate,
     )
     target = _group_indices(cm, target_groups)
-    other = setdiff(collect(1:n_groups(cm)), target)
-
-    if isempty(other)
-        return _spectral_radius(K[target, target])
-    end
-
-    Ktt = K[target, target]
-    Kto = K[target, other]
-    Kot = K[other, target]
-    Koo = K[other, other]
-    # `Koo` is nonnegative, so `ρ(Koo) < 1` exactly when elimination without row
-    # exchanges on `I - Koo` has only positive pivots. The same factorisation then
-    # solves for the infections passing through the non-target groups.
-    F = lu(I - Koo, NoPivot(); check=false)
-    issuccess(F) && all(>(0), diag(F.U)) || throw(ArgumentError(
-        "the non-target groups sustain transmission on their own (spectral radius of their " *
-        "next-generation block is at least 1), so the type-reproduction number is not defined"))
-    H = Ktt + Kto * _nopivot_lu_solve(F, Kot)
-    _spectral_radius(H)
+    _spectral_radius(eliminate_groups(K, setdiff(1:n_groups(cm), target)))
 end
 
 # Solves `A X = B` from `F = lu(A, NoPivot())` by forward and back substitution,

@@ -176,6 +176,7 @@ R0
 R₀
 marginal_matrix
 assortativity_index
+eliminate_groups
 type_reproduction_number
 control_threshold
 control_effort

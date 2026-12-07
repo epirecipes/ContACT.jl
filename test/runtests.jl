@@ -1931,6 +1931,108 @@ end
     end
 end
 
+# Removing groups from a next-generation matrix (`eliminate_groups`): identity,
+# composition, and the domain on which both routes of the composition are defined.
+@testset "eliminate_groups: identity, composition and domain" begin
+    using Random
+
+    @testset "eliminating no groups is the identity, on fresh storage" begin
+        K = [0.2 0.5 0.0; 0.1 0.3 0.4; 0.0 0.6 0.1]
+        H = eliminate_groups(K, Int[])
+        @test H == K
+        H[1, 1] = 9.0
+        @test K[1, 1] == 0.2
+    end
+
+    @testset "one eliminated group matches the closed form" begin
+        a, b, c, d = 1.5, 0.4, 0.7, 0.6
+        @test eliminate_groups([a b; c d], [2]) ≈ [a + b * c / (1 - d);;] rtol = 1e-14
+        @test eliminate_groups([0.5 0.4; 0.7 1.6], [1]) ≈ [1.6 + 0.7 * 0.4 / 0.5;;] rtol = 1e-14
+    end
+
+    @testset "kept groups stay in increasing index order" begin
+        K = [0.2 0.5 0.1; 0.1 0.3 0.4; 0.3 0.6 0.1]
+        k = [1, 3]
+        expected = K[k, k] + K[k, [2]] * K[[2], k] / (1 - K[2, 2])
+        @test eliminate_groups(K, [2]) ≈ expected rtol = 1e-14
+    end
+
+    @testset "eliminating A then B equals eliminating A ∪ B, on the same domain" begin
+        rng = Random.MersenneTwister(2026)
+        n_defined = 0
+        n_undefined = 0
+        domain_disagreements = 0
+        max_relative_error = 0.0
+        attempt(f) = try
+            f()
+        catch err
+            err isa ArgumentError || rethrow()
+            nothing
+        end
+        for _ in 1:2000
+            n = rand(rng, 3:7)
+            K = rand(rng, n, n) .* (rand(rng, n, n) .< 0.7) .* (1.5 * rand(rng))
+            perm = Random.randperm(rng, n)
+            a = rand(rng, 1:n-2)
+            b = rand(rng, 1:n-1-a)
+            A, B = perm[1:a], perm[a+1:a+b]
+            # B in the indices of the intermediate matrix, as the docstring states.
+            kept_after_A = setdiff(1:n, A)
+            B_intermediate = [count(<=(j), kept_after_A) for j in B]
+            joint = attempt(() -> eliminate_groups(K, [A; B]))
+            stepwise = attempt(() -> eliminate_groups(eliminate_groups(K, A), B_intermediate))
+            if (joint === nothing) != (stepwise === nothing)
+                domain_disagreements += 1
+            elseif joint === nothing
+                n_undefined += 1
+            else
+                n_defined += 1
+                max_relative_error = max(max_relative_error,
+                                         norm(stepwise - joint) / max(1.0, norm(joint)))
+            end
+        end
+        @test domain_disagreements == 0
+        @test max_relative_error < 1e-10
+        # Both sides of the domain boundary are exercised.
+        @test n_defined > 200
+        @test n_undefined > 200
+    end
+
+    @testset "the domain is ρ(K_ee) < 1, not a condition on the diagonal" begin
+        # Every diagonal entry of the eliminated block is below 1, but its ρ is 1.3.
+        K = [1.0 0.1 0.1; 0.1 0.5 0.8; 0.1 0.8 0.5]
+        @test_throws ArgumentError eliminate_groups(K, [2, 3])
+        @test size(eliminate_groups(K ./ 2, [2, 3])) == (1, 1)
+        # ρ(K_ee) exactly 1.
+        @test_throws ArgumentError eliminate_groups([0.3 0.2; 0.1 1.0], [2])
+        # A zero block is allowed: infections pass through it once.
+        @test eliminate_groups([1.0 0.5 0.5; 0.5 0.0 0.0; 0.5 0.0 0.0], [2, 3]) ≈ [1.5;;] rtol = 1e-14
+        # Eliminating every group leaves an empty matrix when ρ(K) < 1.
+        @test size(eliminate_groups([0.2 0.1; 0.3 0.4], [1, 2])) == (0, 0)
+        @test_throws ArgumentError eliminate_groups([2.0 0.1; 0.3 0.4], [1, 2])
+    end
+
+    @testset "invalid inputs are rejected" begin
+        K = [0.2 0.5; 0.1 0.3]
+        @test_throws DimensionMismatch eliminate_groups([0.2 0.5 0.1; 0.1 0.3 0.4], [1])
+        @test_throws ArgumentError eliminate_groups([0.2 -0.5; 0.1 0.3], [1])
+        @test_throws ArgumentError eliminate_groups([0.2 NaN; 0.1 0.3], [1])
+        @test_throws ArgumentError eliminate_groups(K, [1, 1])
+        @test_throws ArgumentError eliminate_groups(K, [3])
+        @test_throws ArgumentError eliminate_groups(K, [0])
+    end
+
+    @testset "type_reproduction_number is ρ after eliminating the non-target groups" begin
+        g3 = CategoricalPartition(:g, ["a", "b", "c"])
+        cm3 = ContactMatrix([1.0 0.1 0.1; 0.1 0.5 0.8; 0.1 0.8 0.5], g3, [1.0, 1.0, 1.0])
+        K = next_generation_matrix(cm3; transmissibility=0.5)
+        @test type_reproduction_number(cm3, [1]; transmissibility=0.5) ≈
+              ContACT._spectral_radius(eliminate_groups(K, [2, 3])) rtol = 1e-14
+        @test type_reproduction_number(cm3, [3, 1]; transmissibility=0.5) ≈
+              ContACT._spectral_radius(eliminate_groups(K, [2])) rtol = 1e-14
+    end
+end
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Unit semantics as a groupoid of representations, and naturality of the
 # operations defined on it. Formalised in proofs/ContACTProofs/UnitSemantics.lean

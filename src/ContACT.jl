@@ -65,7 +65,7 @@ export population_exponents, reinterpret_units, to_mean_contacts
 export to_per_capita, to_counts, spectral_radius,
        next_generation_matrix, basic_reproduction_number,
        calibrate_transmissibility, R0, R₀,
-       marginal_matrix, assortativity_index, type_reproduction_number,
+       marginal_matrix, assortativity_index, eliminate_groups, type_reproduction_number,
        control_threshold, control_effort
 
 # Epidemic bounds (Britton et al. 2025)
