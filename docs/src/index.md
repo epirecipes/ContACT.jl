@@ -125,6 +125,14 @@ These derivatives are tested on every backend listed above:
 | `type_reproduction_number` | `transmissibility` |
 | `control_effort` | `transmissibility` |
 | `reduce_onto` | the entries of the next-generation matrix |
+| `basic_reproduction_number` of `↔(cm)` | the entries of the contact matrix `cm` |
+
+The last row differentiates through building the `ContactMatrix`. With Enzyme this needs
+runtime activity, because the `ContactMatrix` holds fixed data, its partition and
+population, next to the entries being differentiated. Use
+`Enzyme.set_runtime_activity(Enzyme.Reverse)` (or `Enzyme.Forward`) as the mode, for
+example `AutoEnzyme(mode=Enzyme.set_runtime_activity(Enzyme.Reverse))` with
+DifferentiationInterface. The other rows need no setting.
 
 R₀ and the type-reproduction number are spectral radii of a next-generation matrix
 `K`, not of the contact matrix. The spectral radius `ρ` of the contact matrix in the
