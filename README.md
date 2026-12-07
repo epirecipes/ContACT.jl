@@ -307,6 +307,10 @@ These derivatives are tested on every backend listed above:
 | `type_reproduction_number` | `transmissibility` |
 | `control_effort` | `transmissibility` |
 | `reduce_onto` | the entries of the next-generation matrix |
+| `solve_final_size_vector` | the next-generation matrix and the population fractions |
+| `final_size_bounds` | the next-generation matrix |
+| `total_final_size_bounds` | the next-generation matrix and the population fractions |
+| `epidemic_uncertainty` | `transmissibility` |
 | `basic_reproduction_number` of `↔(cm)` | the entries of the contact matrix `cm` |
 
 The last row differentiates through building the `ContactMatrix`. With Enzyme this needs
@@ -319,6 +323,8 @@ DifferentiationInterface. The other rows need no setting.
 R₀ and the type-reproduction number are spectral radii of a next-generation matrix `K`, not of the contact matrix. The spectral radius `ρ` of the contact matrix in the operator table is proportional to R₀, with `R₀ = transmissibility / recovery_rate · ρ`.
 
 These derivatives exist only where the dominant eigenvalue of `K` is real, positive and not repeated. Elsewhere ContACT throws an `ArgumentError` rather than return a wrong derivative.
+
+The final sizes have no derivative at the epidemic threshold, where R₀ is exactly 1. Only first derivatives are supported.
 
 ## Installation
 

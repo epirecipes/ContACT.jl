@@ -15,4 +15,9 @@ function ContACT._spectral_radius(X::AbstractMatrix{<:ForwardDiff.Dual{T,V,N}}) 
     ForwardDiff.Dual{T}(ρ, ∂)
 end
 
+# The values of `Dual`s, for `ContACT._without_derivative`.
+ContACT._primal_values(x::ForwardDiff.Dual) = ContACT._primal_values(ForwardDiff.value(x))
+ContACT._primal_values(x::AbstractArray{<:ForwardDiff.Dual}) =
+    ContACT._primal_values(ForwardDiff.value.(x))
+
 end

@@ -1970,6 +1970,90 @@ end
     end
 end
 
+# The final-size solvers find their roots by iteration and take one Newton step from the
+# root, which gives the implicit-function-theorem derivative.
+@testset "Final-size derivatives on every AD backend" begin
+    # A central difference, as the reference where there is no closed form.
+    function central_difference(f, x, data; h=1e-6)
+        g = similar(x)
+        for i in eachindex(x)
+            e = zero(x)
+            e[i] = h
+            g[i] = (f(x + e, data) - f(x - e, data)) / 2h
+        end
+        g
+    end
+    τ_weighted(K, data) = sum(data.w .* solve_final_size_vector(K, data.π))
+    # With one group, τ = t solves t = 1 - exp(-m t), so dτ/dm = t(1 - t) / (1 - m(1 - t)).
+    t = solve_final_size_scalar(2.5)
+    one_group = (π=[1.0], w=[1.0])
+    d_one_group = [t * (1 - t) / (1 - 2.5 * (1 - t));;]
+    # Two disconnected groups with the same K_jj = 1.8, so the dominant eigenvalue of K is
+    # repeated. Each τⱼ = t, and with J = 1 - 1.8(1 - t) the implicit function theorem
+    # gives dτⱼ/dKⱼⱼ = t(1 - t)/J and dτⱼ/dKᵢⱼ = (1 - t) t πᵢ/πⱼ / J.
+    t = solve_final_size_scalar(1.8)
+    J = 1 - 1.8 * (1 - t)
+    two_groups = (π=[0.4, 0.6], w=[1.0, 2.0])
+    d_two_groups = [t * (1 - t) / J               2 * (1 - t) * t * 0.4 / 0.6 / J;
+                    (1 - t) * t * 0.6 / 0.4 / J   2 * t * (1 - t) / J]
+    K3 = [2.0 0.5 0.3; 0.4 1.5 0.6; 0.2 0.7 1.8]
+    three_groups = (π=[0.3, 0.5, 0.2], w=[1.0, 2.0, 3.0])
+    empty_group = (π=[0.6, 0.0, 0.4], w=[1.0, 2.0, 3.0])
+    π_weighted(π, data) = sum(data.w .* solve_final_size_vector(data.K, π))
+    both_ends(b) = sum(b.lower) + 2 * sum(b.upper)
+    col_bounds(K, π) = both_ends(final_size_bounds(K, π; info=:col))
+    row_bounds(K, π) = both_ends(final_size_bounds(K, π; info=:row))
+    total_row(K, π) = both_ends(total_final_size_bounds(K, π; info=:row))
+    total_row_π(π, K) = both_ends(total_final_size_bounds(K, π; info=:row))
+    total_col(K, π) = both_ends(total_final_size_bounds(K, π; info=:col))
+    total_col_π(π, K) = both_ends(total_final_size_bounds(K, π; info=:col))
+    matrices = [↔(ContactMatrix([2.0 1.0 0.5; 1.0 3.0 1.0; 0.5 1.0 1.5], AgePartition([0, 18, 65]),
+                                [1000.0, 3000.0, 500.0])),
+                ↔(ContactMatrix([1.0 0.4 0.1; 0.4 2.0 0.3; 0.1 0.3 0.9], AgePartition([0, 18, 65]),
+                                [500.0, 1500.0, 800.0]))]
+    function uncertainty(b, matrices)
+        r = epidemic_uncertainty(matrices; transmissibility=b[1])
+        both_ends(r.r0) + both_ends(r.final_size)
+    end
+    π3 = three_groups.π
+    references = (
+        three_groups = central_difference(τ_weighted, K3, three_groups),
+        empty_group = central_difference(τ_weighted, K3, empty_group),
+        π = central_difference(π_weighted, π3, (K=K3, w=three_groups.w); h=2e-7),
+        col_bounds = central_difference(col_bounds, K3, π3),
+        row_bounds = central_difference(row_bounds, K3, π3),
+        total_row = central_difference(total_row, K3, π3),
+        total_row_π = central_difference(total_row_π, π3, K3; h=2e-7),
+        total_col = central_difference(total_col, K3, π3),
+        total_col_π = central_difference(total_col_π, π3, K3; h=2e-7),
+        uncertainty = central_difference(uncertainty, [0.6], matrices),
+    )
+    backends = [
+        "ForwardDiff" => DI.AutoForwardDiff(),
+        "ReverseDiff" => DI.AutoReverseDiff(),
+        "Mooncake" => DI.AutoMooncake(),
+        "Enzyme, reverse mode" => DI.AutoEnzyme(mode=Enzyme.Reverse),
+        "Enzyme, forward mode" => DI.AutoEnzyme(mode=Enzyme.Forward),
+    ]
+    @testset "$name" for (name, backend) in backends
+        gradient(f, x, data) = DI.gradient(f, backend, x, DI.Constant(data))
+        @test gradient(τ_weighted, [2.5;;], one_group) ≈ d_one_group rtol = 1e-10
+        @test gradient(τ_weighted, [1.8 0.0; 0.0 1.8], two_groups) ≈ d_two_groups rtol = 1e-10
+        # Below the threshold the final size is 0 near K, so its derivative is 0.
+        @test gradient(τ_weighted, [0.4 0.2; 0.3 0.5], (π=[0.3, 0.7], w=[1.0, 2.0])) == zeros(2, 2)
+        @test gradient(τ_weighted, K3, three_groups) ≈ references.three_groups atol = 1e-7
+        @test gradient(τ_weighted, K3, empty_group) ≈ references.empty_group atol = 1e-7
+        @test gradient(π_weighted, π3, (K=K3, w=three_groups.w)) ≈ references.π atol = 1e-7
+        @test gradient(col_bounds, K3, π3) ≈ references.col_bounds atol = 1e-7
+        @test gradient(row_bounds, K3, π3) ≈ references.row_bounds atol = 1e-7
+        @test gradient(total_row, K3, π3) ≈ references.total_row atol = 1e-7
+        @test gradient(total_row_π, π3, K3) ≈ references.total_row_π atol = 1e-7
+        @test gradient(total_col, K3, π3) ≈ references.total_col atol = 1e-7
+        @test gradient(total_col_π, π3, K3) ≈ references.total_col_π atol = 1e-7
+        @test gradient(uncertainty, [0.6], matrices) ≈ references.uncertainty atol = 1e-7
+    end
+end
+
 # A compiled ReverseDiff tape is recorded at one input and can be run at others. Each
 # function below is recorded at `x_record` and run at `x_run`, and the gradient must be
 # the one at `x_run`. DifferentiationInterface records and runs at the same point, so the
@@ -1981,6 +2065,7 @@ end
                          [1000.0, 3000.0, 500.0]))
     M = [2.0 0.0 0.5; 1.0 3.0 1.0; 0.5 1.0 1.5]
     E = [0.0 1.0 0.0; 0.0 0.0 0.0; 0.0 0.0 0.0]
+    K3 = [2.0 0.5 0.3; 0.4 1.5 0.6; 0.2 0.7 1.8]
     cases = [
         # A tracked array, and a plain array of tracked numbers built from it.
         "ρ(X)" => (SR, X, X .+ [0.5 0 0; 0 0 0.3; 0 0.2 0]),
@@ -1993,6 +2078,17 @@ end
             (b -> type_reproduction_number(cm, [1, 2]; transmissibility=b[1]), [0.05], [0.08]),
         "solve_final_size_scalar" => (p -> solve_final_size_scalar(p[1]), [2.0], [3.0]),
         "solve_final_size_ext" => (p -> solve_final_size_ext(p[1], p[2]), [2.0, 0.3], [3.0, 0.1]),
+        "solve_final_size_vector" =>
+            (K -> sum([1.0, 2.0, 3.0] .* solve_final_size_vector(K, [0.3, 0.5, 0.2])), K3, 1.2 .* K3),
+        # Recorded above the epidemic threshold and run below it, where the gradient is 0.
+        "solve_final_size_vector, run below the threshold" =>
+            (K -> sum([1.0, 2.0, 3.0] .* solve_final_size_vector(K, [0.3, 0.5, 0.2])), K3, 0.2 .* K3),
+        "final_size_bounds, row sums" =>
+            (K -> sum(final_size_bounds(K, [0.3, 0.5, 0.2]; info=:row).upper), K3, 1.2 .* K3),
+        "total_final_size_bounds as π varies" =>
+            (π -> total_final_size_bounds(K3, π; info=:row).upper, [0.3, 0.5, 0.2], [0.7, 0.2, 0.1]),
+        "epidemic_uncertainty" =>
+            (b -> epidemic_uncertainty([cm]; transmissibility=b[1]).final_size.upper, [0.6], [0.8]),
     ]
     @testset "$name" for (name, (f, x_record, x_run)) in cases
         tape = ReverseDiff.compile(ReverseDiff.GradientTape(f, x_record))

@@ -16,6 +16,21 @@ function spectral_radius(cm::ContactMatrix)
     _spectral_radius(matrix(cm))
 end
 
+# `f(args...)` evaluated on the values of `args`, as a result that carries no derivative.
+# Used for a root found by iteration or bisection, whose derivative is then supplied by
+# one Newton step from that root. Each AD extension treats this call as a constant.
+# ReverseDiff instead records it as an instruction that recomputes `f` whenever a
+# compiled tape is run, so the root is the one at the point the tape is run at.
+function _without_derivative(f, args...)
+    any(_is_reversediff_tracked, args) && return _record_without_derivative(f, args...)
+    f(map(_primal_values, args)...)
+end
+
+# The values of an argument whose entries may be AD numbers. AD extensions add methods.
+_primal_values(x) = x
+_is_reversediff_tracked(x) = false
+function _record_without_derivative end
+
 _spectral_radius(X::AbstractMatrix) = maximum(abs.(eigvals(X)))
 
 # Value and eigenvectors used by the derivative rules for `_spectral_radius`, which

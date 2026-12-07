@@ -125,6 +125,10 @@ These derivatives are tested on every backend listed above:
 | `type_reproduction_number` | `transmissibility` |
 | `control_effort` | `transmissibility` |
 | `reduce_onto` | the entries of the next-generation matrix |
+| `solve_final_size_vector` | the next-generation matrix and the population fractions |
+| `final_size_bounds` | the next-generation matrix |
+| `total_final_size_bounds` | the next-generation matrix and the population fractions |
+| `epidemic_uncertainty` | `transmissibility` |
 | `basic_reproduction_number` of `↔(cm)` | the entries of the contact matrix `cm` |
 
 The last row differentiates through building the `ContactMatrix`. With Enzyme this needs
@@ -143,6 +147,11 @@ differentiates its dominant eigenvalue `λ`: the derivative is `vᵀ dK u`, wher
 `v` are the right and left eigenvectors of `λ` scaled so that `vᵀu = 1`. This
 derivative exists only when `λ` is real, positive and not repeated. Elsewhere the rule throws
 an `ArgumentError` rather than return a wrong derivative.
+
+The final sizes are found by iteration, and their derivatives come from one Newton step
+taken from the solution, which gives the derivative of the implicit function theorem.
+They have no derivative at the epidemic threshold, where R₀ is exactly 1. Only first
+derivatives are supported.
 
 ## Installation
 

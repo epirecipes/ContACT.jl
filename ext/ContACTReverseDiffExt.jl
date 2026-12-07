@@ -53,4 +53,32 @@ ContACT.solve_final_size_ext(α::Real, γ::_TR) =
 ContACT.solve_final_size_ext(α::_TR, γ::_TR) =
     ReverseDiff.ForwardOptimize(ContACT.solve_final_size_ext)(α, γ)
 
+# `ContACT._without_derivative` is recorded as one instruction that recomputes `f` on
+# the current values of its arguments whenever the tape is run, and passes no
+# derivative back to them.
+ContACT._is_reversediff_tracked(::_TR) = true
+ContACT._is_reversediff_tracked(::AbstractArray{<:_TR}) = true
+
+function ContACT._record_without_derivative(f, args...)
+    tp = ReverseDiff.tape(args...)
+    out = ReverseDiff.track(f(map(ReverseDiff.value, args)...), tp)
+    ReverseDiff.record!(tp, ReverseDiff.SpecialInstruction, ContACT._without_derivative,
+                        args, out, f)
+    out
+end
+
+@noinline function ReverseDiff.special_forward_exec!(
+        instruction::ReverseDiff.SpecialInstruction{typeof(ContACT._without_derivative)})
+    args = instruction.input
+    foreach(ReverseDiff.pull_value!, args)
+    ReverseDiff.value!(instruction.output, instruction.cache(map(ReverseDiff.value, args)...))
+    nothing
+end
+
+@noinline function ReverseDiff.special_reverse_exec!(
+        instruction::ReverseDiff.SpecialInstruction{typeof(ContACT._without_derivative)})
+    ReverseDiff.unseed!(instruction.output)
+    nothing
+end
+
 end

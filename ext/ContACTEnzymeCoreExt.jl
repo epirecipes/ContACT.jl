@@ -14,6 +14,9 @@ const SpectralRadius = Const{typeof(ContACT._spectral_radius)}
 # derivative. Enzyme cannot see this through Catlab's internals on its own.
 EnzymeRules.inactive(::typeof(ContACT._injection_values), args...) = nothing
 
+# A root found by iteration, whose derivative a Newton step supplies.
+EnzymeRules.inactive(::typeof(ContACT._without_derivative), args...) = nothing
+
 function EnzymeRules.forward(config::EnzymeRules.FwdConfig, ::SpectralRadius,
                              ::Type{RT}, X::Annotation{<:AbstractMatrix{<:Real}}) where {RT}
     ρ, u, v = ContACT._dominant_eigentriple(X.val)

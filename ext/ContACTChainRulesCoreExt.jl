@@ -20,4 +20,7 @@ function ChainRulesCore.rrule(::typeof(ContACT._spectral_radius), X::AbstractMat
     ρ, spectral_radius_pullback
 end
 
+# A root found by iteration, whose derivative a Newton step supplies.
+ChainRulesCore.@non_differentiable ContACT._without_derivative(::Any...)
+
 end
