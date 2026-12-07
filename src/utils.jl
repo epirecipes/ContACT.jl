@@ -30,21 +30,25 @@ _spectral_radius(X::AbstractMatrix) = maximum(abs.(eigvals(X)))
 # value `λ`, not its modulus. At such a matrix the rules give the derivative along
 # perturbations that keep the matrix nonnegative; perturbations that make an entry
 # negative can let `-λ` overtake `λ` in modulus.
+#
+# `eigen` returns real or complex values depending on the data, so the results are
+# converted to the float type of `X`; Enzyme needs the return type to be inferable.
 function _dominant_eigentriple(X::AbstractMatrix{<:Real}; rtol::Real=1e-10)
+    T = float(eltype(X))
     F = eigen(X)
     i = argmax(abs.(F.values))
-    λ = F.values[i]
-    isreal(λ) && real(λ) > 0 || throw(ArgumentError(
+    λ_dominant = F.values[i]
+    isreal(λ_dominant) && real(λ_dominant) > 0 || throw(ArgumentError(
         "the dominant eigenvalue is not real and positive, so the spectral radius has no derivative here"))
-    λ = real(λ)
+    λ = T(real(λ_dominant))
     count(μ -> abs(μ - λ) <= rtol * λ, F.values) == 1 || throw(ArgumentError(
         "the dominant eigenvalue is not simple, so the spectral radius has no derivative here"))
     G = eigen(permutedims(X))
     j = argmin(abs.(G.values .- λ))
-    u = real.(F.vectors[:, i])
-    v = real.(G.vectors[:, j])
+    u = T[real(z) for z in view(F.vectors, :, i)]
+    v = T[real(z) for z in view(G.vectors, :, j)]
     s = dot(v, u)
-    abs(s) > sqrt(eps(float(λ))) * norm(u) * norm(v) || throw(ArgumentError(
+    abs(s) > sqrt(eps(T)) * norm(u) * norm(v) || throw(ArgumentError(
         "the left and right dominant eigenvectors are orthogonal, so the spectral radius has no derivative here"))
     λ, u, v ./ s
 end

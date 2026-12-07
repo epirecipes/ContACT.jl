@@ -8,6 +8,8 @@ using Catlab.CategoricalAlgebra
 using Catlab.Programs: @relation
 using ForwardDiff
 using ChainRulesCore: frule, rrule, NoTangent
+import DifferentiationInterface as DI
+import Enzyme, Mooncake, ReverseDiff
 
 # Resolve ambiguity: use ContACT's operators explicitly
 import ContACT: ⊕, ⊗, ↓, ↑, ⤊, ⊠, ▷, ↔, ρ, ×
@@ -1894,6 +1896,46 @@ end
 
     @testset "the Float64 value is unchanged" begin
         @test SR(X) == maximum(abs.(eigvals(X)))
+    end
+end
+
+# The same derivatives through every supported AD package, called through
+# DifferentiationInterface. Each package reaches the spectral radius through its own
+# extension in ext/.
+@testset "Spectral radius derivatives on every AD backend" begin
+    SR = ContACT._spectral_radius
+    X = [2.0 1.0 0.5; 0.3 3.0 1.0; 0.7 0.2 1.5]
+    gX = last(rrule(SR, X))(1.0)[2]
+    cm = ↔(ContactMatrix([2.0 1.0 0.5; 1.0 3.0 1.0; 0.5 1.0 1.5], AgePartition([0, 18, 65]),
+                         [1000.0, 3000.0, 500.0]))
+    # `cm` is passed as a constant argument rather than captured: Enzyme cannot
+    # prove that a closure over it leaves it unchanged.
+    R0(b, cm) = basic_reproduction_number(cm; transmissibility=b[1])
+    Tr(b, cm) = type_reproduction_number(cm, [1]; transmissibility=b[1])
+    dTr = (Tr([0.1 + 1e-6], cm) - Tr([0.1 - 1e-6], cm)) / 2e-6
+    backends = [
+        "ForwardDiff" => DI.AutoForwardDiff(),
+        "ReverseDiff" => DI.AutoReverseDiff(),
+        "ReverseDiff, compiled tape" => DI.AutoReverseDiff(compile=true),
+        "Mooncake" => DI.AutoMooncake(),
+        "Enzyme, reverse mode" => DI.AutoEnzyme(mode=Enzyme.Reverse),
+        "Enzyme, forward mode" => DI.AutoEnzyme(mode=Enzyme.Forward),
+    ]
+    @testset "$name" for (name, backend) in backends
+        value, gradient = DI.value_and_gradient(SR, backend, X)
+        @test value == SR(X)
+        @test gradient ≈ gX rtol = 1e-10
+        # R₀ is linear in transmissibility, so its derivative is R₀ at β = 1.
+        @test DI.gradient(R0, backend, [0.3], DI.Constant(cm)) ≈ [basic_reproduction_number(cm)] rtol = 1e-10
+        if name == "Enzyme, forward mode"
+            # Fails inside `\` in `type_reproduction_number`, not in the rule:
+            # Julia's generic `\` has branches returning different factorisation
+            # types (LU for square matrices, pivoted QR otherwise), and Enzyme's
+            # forward mode cannot analyse the union, even though only LU runs here.
+            @test_broken DI.gradient(Tr, backend, [0.1], DI.Constant(cm)) ≈ [dTr] rtol = 1e-6
+        else
+            @test DI.gradient(Tr, backend, [0.1], DI.Constant(cm)) ≈ [dTr] rtol = 1e-6
+        end
     end
 end
 

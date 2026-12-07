@@ -13,17 +13,28 @@ Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 
 [weakdeps]
 ChainRulesCore = "d360d2e6-b24c-11e9-a2a3-2a2ae2dbcce4"
+EnzymeCore = "f151be2c-9106-41f4-ab19-57ee4f262869"
 ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
+Mooncake = "da2b9cff-9c12-43a0-ae48-6db2b0edb7d6"
+ReverseDiff = "37e2e3b7-166d-5795-8a7a-e32c996b4267"
 
 [extensions]
 ContACTChainRulesCoreExt = "ChainRulesCore"
+ContACTEnzymeCoreExt = "EnzymeCore"
 ContACTForwardDiffExt = "ForwardDiff"
+ContACTMooncakeExt = ["Mooncake", "ChainRulesCore"]
+ContACTReverseDiffExt = ["ReverseDiff", "ChainRulesCore"]
 
 [compat]
 Catlab = "0.16, 0.17"
 ChainRulesCore = "1"
 DataFrames = "1"
+DifferentiationInterface = "0.7"
+Enzyme = "0.13"
+EnzymeCore = "0.8"
 ForwardDiff = "0.10, 1"
+Mooncake = "0.5"
+ReverseDiff = "1"
 julia = "1.10"
 CSV = "0.10, 1"
 
@@ -31,8 +42,12 @@ CSV = "0.10, 1"
 CSV = "336ed68f-0bac-5ca0-87d4-7b16caf5d00b"
 Downloads = "f43a241f-c20a-4ad4-852c-f6b1247861c6"
 ChainRulesCore = "d360d2e6-b24c-11e9-a2a3-2a2ae2dbcce4"
+DifferentiationInterface = "a0c0ee7d-e4b9-4e03-894e-1c5f64a51d63"
+Enzyme = "7da242da-08ed-463a-9acd-ee780be4f1d9"
 ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
+Mooncake = "da2b9cff-9c12-43a0-ae48-6db2b0edb7d6"
+ReverseDiff = "37e2e3b7-166d-5795-8a7a-e32c996b4267"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [targets]
-test = ["Test", "CSV", "Downloads", "ChainRulesCore", "ForwardDiff"]
+test = ["Test", "CSV", "Downloads", "ChainRulesCore", "DifferentiationInterface", "Enzyme", "ForwardDiff", "Mooncake", "ReverseDiff"]
