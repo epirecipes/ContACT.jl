@@ -6,6 +6,8 @@ using LinearAlgebra
 using Catlab
 using Catlab.CategoricalAlgebra
 using Catlab.Programs: @relation
+using ForwardDiff
+using ChainRulesCore: frule, rrule, NoTangent
 
 # Resolve ambiguity: use ContACT's operators explicitly
 import ContACT: ⊕, ⊗, ↓, ↑, ⤊, ⊠, ▷, ↔, ρ, ×
@@ -1820,6 +1822,79 @@ end
     sr = spectral_radius(cm)
     @test sr > 0
     @test sr ≈ maximum(abs.(eigvals(M)))
+end
+
+# Derivative rules for the spectral radius (ext/ContACTForwardDiffExt.jl,
+# ext/ContACTChainRulesCoreExt.jl), all built on `ContACT._dominant_eigentriple`.
+@testset "Spectral radius derivatives" begin
+    SR = ContACT._spectral_radius
+    function central_difference(f, X; h=1e-6)
+        map(CartesianIndices(X)) do k
+            Xp = copy(X); Xp[k] += h
+            Xm = copy(X); Xm[k] -= h
+            (f(Xp) - f(Xm)) / 2h
+        end
+    end
+    X = [2.0 1.0 0.5; 0.3 3.0 1.0; 0.7 0.2 1.5]
+    g = ForwardDiff.gradient(SR, X)
+
+    @testset "ForwardDiff matches central differences" begin
+        @test g ≈ central_difference(SR, X) atol = 1e-7
+    end
+
+    @testset "ChainRules forward and reverse rules agree with ForwardDiff" begin
+        ρ_val, pullback = rrule(SR, X)
+        @test ρ_val ≈ SR(X) rtol = 1e-12
+        @test pullback(1.0)[2] ≈ g rtol = 1e-12
+        @test pullback(2.5)[2] ≈ 2.5 .* g rtol = 1e-12
+        Ẋ = [0.1 -0.4 0.2; 0.3 0.0 -0.1; 0.5 0.2 0.7]
+        ρ_fwd, dρ = frule((NoTangent(), Ẋ), SR, X)
+        @test ρ_fwd ≈ SR(X) rtol = 1e-12
+        @test dρ ≈ sum(g .* Ẋ) atol = 1e-12
+    end
+
+    @testset "an eigenvalue -ρ of equal modulus does not block the derivative" begin
+        # [0 a; b 0] has eigenvalues ±√(ab); ρ = √(ab) is simple.
+        a, b = 2.0, 3.0
+        A = [0.0 a; b 0.0]
+        gA = ForwardDiff.gradient(SR, A)
+        @test gA[1, 2] ≈ b / (2sqrt(a * b)) rtol = 1e-10
+        @test gA[2, 1] ≈ a / (2sqrt(a * b)) rtol = 1e-10
+        # Forward differences keep the matrix nonnegative. A negative diagonal entry
+        # would let -√(ab) overtake in modulus, so central differences do not apply.
+        h = 1e-7
+        forward_difference = map(CartesianIndices(A)) do k
+            Ap = copy(A); Ap[k] += h
+            (SR(Ap) - SR(A)) / h
+        end
+        @test gA ≈ forward_difference atol = 1e-6
+    end
+
+    @testset "a reducible matrix with a simple dominant eigenvalue" begin
+        # Right eigenvector (1, 0), left eigenvector (1, 1) for ρ = 2.
+        @test ForwardDiff.gradient(SR, [2.0 1.0; 0.0 1.0]) ≈ [1.0 0.0; 1.0 0.0] atol = 1e-12
+    end
+
+    @testset "no derivative where ρ is not differentiable" begin
+        @test_throws ArgumentError ForwardDiff.gradient(SR, Matrix(1.0I, 2, 2))
+        @test_throws ArgumentError ForwardDiff.gradient(SR, zeros(2, 2))
+        @test_throws ArgumentError rrule(SR, Matrix(1.0I, 2, 2))
+    end
+
+    @testset "R₀ and the type-reproduction number through ForwardDiff" begin
+        p = AgePartition([0, 18, 65])
+        cm = ↔(ContactMatrix([2.0 1.0 0.5; 1.0 3.0 1.0; 0.5 1.0 1.5], p,
+                             [1000.0, 3000.0, 500.0]))
+        # R₀ is linear in transmissibility, so its derivative is R₀ at β = 1.
+        @test ForwardDiff.derivative(β -> basic_reproduction_number(cm; transmissibility=β), 0.3) ≈
+              basic_reproduction_number(cm) rtol = 1e-10
+        T(β) = type_reproduction_number(cm, [1]; transmissibility=β)
+        @test ForwardDiff.derivative(T, 0.1) ≈ (T(0.1 + 1e-6) - T(0.1 - 1e-6)) / 2e-6 rtol = 1e-6
+    end
+
+    @testset "the Float64 value is unchanged" begin
+        @test SR(X) == maximum(abs.(eigvals(X)))
+    end
 end
 
 # ─────────────────────────────────────────────────────────────────────────────

@@ -13,7 +13,40 @@ Computed on the matrix as it stands, so the value depends on the representation
 `cm` carries. For the threshold use [`basic_reproduction_number`](@ref).
 """
 function spectral_radius(cm::ContactMatrix)
-    maximum(abs.(eigvals(matrix(cm))))
+    _spectral_radius(matrix(cm))
+end
+
+_spectral_radius(X::AbstractMatrix) = maximum(abs.(eigvals(X)))
+
+# Value and eigenvectors used by the derivative rules for `_spectral_radius`, which
+# live in the package extensions under `ext/`. Returns `(ρ, u, v)` with `u` the right
+# and `v` the left eigenvector of the dominant eigenvalue, scaled so that `vᵀu = 1`.
+# Then `dρ = vᵀ dX u` and the reverse-mode gradient is `ρ̄ · v uᵀ`.
+#
+# The rules differentiate the dominant eigenvalue `λ`, which must be real, positive
+# and simple. On nonnegative matrices `λ` is the spectral radius. A nonnegative
+# matrix can have other eigenvalues of the same modulus, such as `-λ` in
+# `[0 a; b 0]`; `λ` is still simple there, so simplicity is tested against the
+# value `λ`, not its modulus. At such a matrix the rules give the derivative along
+# perturbations that keep the matrix nonnegative; perturbations that make an entry
+# negative can let `-λ` overtake `λ` in modulus.
+function _dominant_eigentriple(X::AbstractMatrix{<:Real}; rtol::Real=1e-10)
+    F = eigen(X)
+    i = argmax(abs.(F.values))
+    λ = F.values[i]
+    isreal(λ) && real(λ) > 0 || throw(ArgumentError(
+        "the dominant eigenvalue is not real and positive, so the spectral radius has no derivative here"))
+    λ = real(λ)
+    count(μ -> abs(μ - λ) <= rtol * λ, F.values) == 1 || throw(ArgumentError(
+        "the dominant eigenvalue is not simple, so the spectral radius has no derivative here"))
+    G = eigen(permutedims(X))
+    j = argmin(abs.(G.values .- λ))
+    u = real.(F.vectors[:, i])
+    v = real.(G.vectors[:, j])
+    s = dot(v, u)
+    abs(s) > sqrt(eps(float(λ))) * norm(u) * norm(v) || throw(ArgumentError(
+        "the left and right dominant eigenvectors are orthogonal, so the spectral radius has no derivative here"))
+    λ, u, v ./ s
 end
 
 """
@@ -50,8 +83,8 @@ function next_generation_matrix(cm::ContactMatrix;
     M = matrix(cm)
     pop = population(cm)
     n = n_groups(cm)
-    K = zeros(Float64, n, n)
-    scale = Float64(transmissibility) / Float64(recovery_rate)
+    scale = transmissibility / recovery_rate
+    K = zeros(float(promote_type(eltype(M), typeof(scale))), n, n)
     for source in 1:n
         if pop[source] == 0
             all(iszero, M[:, source]) || throw(ArgumentError(
@@ -73,7 +106,7 @@ end
 Compute the spectral radius of the next-generation matrix.
 """
 function basic_reproduction_number(cm::ContactMatrix; kwargs...)
-    maximum(abs.(eigvals(next_generation_matrix(cm; kwargs...))))
+    _spectral_radius(next_generation_matrix(cm; kwargs...))
 end
 
 """
@@ -106,7 +139,7 @@ function calibrate_transmissibility(cm::ContactMatrix, target_R0::Real;
     baseline = basic_reproduction_number(cm; transmissibility=1, recovery_rate=1)
     baseline > 0 || throw(ArgumentError(
         "cannot calibrate transmissibility for a matrix with zero epidemic threshold"))
-    Float64(target_R0) * Float64(recovery_rate) / baseline
+    target_R0 * recovery_rate / baseline
 end
 
 """
@@ -182,7 +215,7 @@ function type_reproduction_number(cm::ContactMatrix, target_groups;
     other = setdiff(collect(1:n_groups(cm)), target)
 
     if isempty(other)
-        return maximum(abs.(eigvals(K[target, target])))
+        return _spectral_radius(K[target, target])
     end
 
     Ktt = K[target, target]
@@ -191,7 +224,7 @@ function type_reproduction_number(cm::ContactMatrix, target_groups;
     Koo = K[other, other]
     bridge = I - Koo
     H = Ktt + Kto * (bridge \ Kot)
-    maximum(abs.(eigvals(H)))
+    _spectral_radius(H)
 end
 
 """

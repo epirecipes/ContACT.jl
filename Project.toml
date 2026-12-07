@@ -11,16 +11,28 @@ DataFrames = "a93c6f00-e57d-5684-b7b6-d8193f3e46c0"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 
+[weakdeps]
+ChainRulesCore = "d360d2e6-b24c-11e9-a2a3-2a2ae2dbcce4"
+ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
+
+[extensions]
+ContACTChainRulesCoreExt = "ChainRulesCore"
+ContACTForwardDiffExt = "ForwardDiff"
+
 [compat]
 Catlab = "0.16, 0.17"
+ChainRulesCore = "1"
 DataFrames = "1"
+ForwardDiff = "0.10, 1"
 julia = "1.10"
 CSV = "0.10, 1"
 
 [extras]
 CSV = "336ed68f-0bac-5ca0-87d4-7b16caf5d00b"
 Downloads = "f43a241f-c20a-4ad4-852c-f6b1247861c6"
+ChainRulesCore = "d360d2e6-b24c-11e9-a2a3-2a2ae2dbcce4"
+ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [targets]
-test = ["Test", "CSV", "Downloads"]
+test = ["Test", "CSV", "Downloads", "ChainRulesCore", "ForwardDiff"]
