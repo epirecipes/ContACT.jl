@@ -102,7 +102,7 @@ function solve_final_size_vector(K::AbstractMatrix{<:Real}, π::AbstractVector{<
     _validate_population_fractions(π)
 
     # Check R₀
-    R0 = maximum(abs.(eigvals(K)))
+    R0 = _spectral_radius(K)
     R0 > 1.0 || return zeros(k)
 
     # Fixed-point iteration: τⱼ ← 1 - exp(-(1/πⱼ) Σᵢ πᵢ τᵢ Kᵢⱼ)
@@ -523,7 +523,7 @@ function epidemic_uncertainty(matrices::AbstractVector{<:ContactMatrix};
         K_paper = Matrix(transpose(K_contact))
         pop = population(cm)
         π = pop ./ sum(pop)
-        push!(r0_vals, maximum(abs.(eigvals(K_paper))))
+        push!(r0_vals, _spectral_radius(K_paper))
 
         τ = solve_final_size_vector(K_paper, π)
         τ_bar = sum(π[i] * τ[i] for i in eachindex(π) if π[i] > 0; init=0.0)
