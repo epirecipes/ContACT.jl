@@ -1924,6 +1924,19 @@ end
     K4 = [0.2 0.5 0.1 0.0; 0.1 0.3 0.4 0.2; 0.3 0.6 0.1 0.0; 0.0 0.2 0.3 0.4]
     ι4 = FinFunction([4, 1], 4)
     reduced(K, ι) = sum(reduce_onto(K, ι) .* [1.0 2.0; 3.0 4.0])
+    # The same with eliminate_groups, which keeps groups 1 and 4 in increasing order.
+    eliminated(K, groups) = sum(eliminate_groups(K, groups) .* [1.0 2.0; 3.0 4.0])
+    gK4_eliminated = let k = [1, 4], e = [2, 3], W = [1.0 2.0; 3.0 4.0]
+        A = I - K4[e, e]
+        Xk = A \ K4[e, k]
+        Yk = K4[k, e] / A
+        G = zeros(4, 4)
+        G[k, k] = W
+        G[k, e] = W * Xk'
+        G[e, k] = Yk' * W
+        G[e, e] = Yk' * W * Xk'
+        G
+    end
     gK4 = let k = [4, 1], e = [2, 3], W = [1.0 2.0; 3.0 4.0]
         A = I - K4[e, e]
         Xk = A \ K4[e, k]
@@ -1962,6 +1975,8 @@ end
         @test DI.gradient(Tr, backend, [0.1], DI.Constant(cm)) ≈ [dTr] rtol = 1e-6
         @test DI.gradient(effort, backend, [0.4], DI.Constant(cm_effort)) ≈ [0.6 * 14 / 1.6^2] rtol = 1e-10
         @test DI.gradient(reduced, backend, K4, DI.Constant(ι4)) ≈ gK4 rtol = 1e-10
+        # The eliminated groups are listed out of order on purpose.
+        @test DI.gradient(eliminated, backend, K4, DI.Constant([3, 2])) ≈ gK4_eliminated rtol = 1e-10
         # A ContactMatrix built inside the function holds constant data next to the
         # differentiated matrix, so Enzyme needs runtime activity here.
         sym_backend = backend isa DI.AutoEnzyme ?

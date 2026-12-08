@@ -306,7 +306,7 @@ These derivatives are tested on every backend listed above:
 | `basic_reproduction_number` (R₀) | `transmissibility` |
 | `type_reproduction_number` | `transmissibility` |
 | `control_effort` | `transmissibility` |
-| `reduce_onto` | the entries of the next-generation matrix |
+| `eliminate_groups`, `reduce_onto` | the entries of the next-generation matrix |
 | `solve_final_size_vector` | the next-generation matrix and the population fractions |
 | `final_size_bounds` | the next-generation matrix |
 | `total_final_size_bounds` | the next-generation matrix and the population fractions |
