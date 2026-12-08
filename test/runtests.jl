@@ -312,6 +312,42 @@ end
     @test matrix(full ↓ f) ≈ matrix(base) rtol=1e-12
 end
 
+@testset "constrained lift: a positive base total with no observed contacts is rejected" begin
+    # Base groups 1 and 2 share a total of d contacts. Zeroing row `target` of the
+    # intermediate over the source groups in base group `source` leaves that block
+    # unobserved while its mirror block is observed.
+    base_partition = AgePartition([0, 18])
+    fine = CategoricalPartition(:grp; levels=["a", "b", "c", "d"])
+    p = [1, 2, 1, 2]
+    f = PartitionMap(fine, base_partition, p)
+    base_pop = [10.0, 20.0]
+    fine_pop = [4.0, 5.0, 6.0, 15.0]
+    base(d) = ContactMatrix([6.0 d; d 8.0] ./ transpose(base_pop), base_partition, base_pop)
+    function partial(target, source)
+        A = [2.0 1.0 4.0 2.0;
+             2.0 3.0 1.0 5.0]
+        A[target, p .== source] .= 0.0
+        SourceStratifiedContactMatrix(A ./ transpose(fine_pop), base_partition, fine, fine_pop)
+    end
+
+    # A total of 5e-9 was once left at zero on the unobserved side only, which made the
+    # source-coarsened totals asymmetric and lost those contacts. It is now rejected,
+    # in both orientations, as a larger total already was.
+    for (target, source) in ((1, 2), (2, 1)), d in (5e-9, 1.0)
+        @test_throws ArgumentError align_source_stratified_matrix(partial(target, source), base(d), f)
+        @test_throws ArgumentError base(d) ⊠ ConstrainedGeneralizedLift(partial(target, source); source_map=f)
+    end
+
+    # A zero base total needs no observed contacts; alignment zeroes the observed
+    # mirror block, and coarsening the lift returns the base exactly.
+    for (target, source) in ((1, 2), (2, 1))
+        full = base(0.0) ⊠ ConstrainedGeneralizedLift(partial(target, source); source_map=f)
+        @test matrix(full ↓ f) ≈ matrix(base(0.0)) rtol=1e-12 atol=1e-15
+        T = matrix(full) * Diagonal(population(full))
+        @test T ≈ transpose(T) rtol=1e-12
+    end
+end
+
 @testset "Parameterized constrained lift (q-parameters)" begin
     # Setup: 2 age groups × 2 SEP groups
     age = AgePartition([0, 18]; labels=["child", "adult"])

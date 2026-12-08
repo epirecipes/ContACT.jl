@@ -139,9 +139,8 @@ the deterministic solver in total contacts, starting from the aligned intermedia
   every marginal.
 
 Alignment is not formalised. It makes the source-coarsened totals the symmetrised base
-totals, except that a block with no observed contacts and a base total of at most `1e-8` is
-left at zero. If only one orientation of such a pair was observed, the totals are not
-symmetric and the theorem does not apply. No theorem covers `ParameterizedConstrainedLift`.
+totals, so they are symmetric, and it rejects any positive base total that the intermediate
+matrix never observes. No theorem covers `ParameterizedConstrainedLift`.
 
 ## Categorical Framework
 
