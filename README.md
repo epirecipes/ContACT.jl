@@ -235,6 +235,9 @@ The `proofs/` directory contains machine-checked proofs of:
 | Symmetrisation–composition commutativity (positive populations) | `Commutativity.lean` | ✅ |
 | Symmetrisation–stratification commutativity (iff coupling symmetric) | `Stratification.lean` | ✅ |
 | Constrained-lift coarsening recovery, symmetry & structural zeros | `ConstrainedLift.lean` | ✅ |
+| Eliminating groups from a next-generation matrix in two steps equals eliminating them at once, where both steps are defined (quotient formula, over a field) | `Elimination.lean` | ✅ |
+| Given that the first elimination is defined, the second is defined exactly when the joint one is (over a field) | `Elimination.lean` | ✅ |
+| Relabelling the groups commutes with elimination, so the order in which groups are listed does not matter | `Elimination.lean` | ✅ |
 | Reprojection reciprocity at the target population (incl. empty groups) | `Reprojection.lean` | ✅ |
 | Reprojection preserves the grand total of contacts at the target population, summed over all pairs (incl. empty groups) | `Reprojection.lean` | ✅ |
 | Reprojection is the identity on matrices already reciprocal at the target | `Reprojection.lean` | ✅ |
@@ -260,6 +263,12 @@ contiguous run of fine strata. Merging non-adjacent strata changes the result by
 mean-contacts units — a documented limitation pinned by regression test rather than a
 proof. Ordinary use, merging adjacent strata of an ordered activity partition, satisfies
 the condition automatically.
+
+The elimination rows hold over any field, where elimination is defined when `1 - K_ee`
+is invertible. `eliminate_groups` defines it on a narrower domain, where the spectral
+radius of the eliminated block `K_ee` is below 1, so the two routes agree wherever both
+are computed. That they are defined on the same matrices there rests on M-matrix
+theory, and is pinned by a regression test rather than a proof.
 
 The weighted-coarsening and empty-group theorems model the exact arithmetic the
 Julia code runs (population-weighted averaging and the zero-population branch),

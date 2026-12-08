@@ -2166,8 +2166,12 @@ end
             B_intermediate = [count(<=(j), kept_after_A) for j in B]
             # eliminate_groups factorises its groups in sorted order, so the joint route
             # factorises `A ∪ B` in a different order from the stepwise route whenever
-            # sorting changes `[A; B]`. Agreement then rests on the domain theorem, not on
-            # the two factorisations performing the same arithmetic.
+            # sorting changes `[A; B]`. Agreement of the values then rests on the quotient
+            # formula together with invariance under relabelling the groups
+            # (`eliminate_eliminate` and `eliminateBlock_reindex` in Elimination.lean),
+            # not on the two factorisations performing the same arithmetic. That both
+            # routes are defined on the same matrices is the M-matrix result this
+            # testset pins, which is not formalised.
             n_reordered += sort([A; B]) != [A; B]
             joint = attempt(() -> eliminate_groups(K, [A; B]))
             stepwise = attempt(() -> eliminate_groups(eliminate_groups(K, A), B_intermediate))
