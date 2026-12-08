@@ -271,6 +271,47 @@ end
     end
 end
 
+@testset "constrained lift: non-contiguous map preserves each aligned marginal" begin
+    # Fine groups 1 and 3 belong to base group 1, and 2 and 4 to base group 2, so
+    # each fibre's fine groups are not adjacent. The intermediate counts A already
+    # sum over each source fibre to the base total contacts C, so alignment leaves A
+    # unchanged and every expected value below can be computed by hand.
+    base_partition = AgePartition([0, 18])
+    fine = CategoricalPartition(:grp; levels=["a", "b", "c", "d"])
+    p = [1, 2, 1, 2]
+    f = PartitionMap(fine, base_partition, p)
+
+    C = [6.0 3.0; 3.0 8.0]
+    base_pop = [10.0, 20.0]
+    base = ContactMatrix(C ./ transpose(base_pop), base_partition, base_pop)
+
+    A = [2.0 1.0 4.0 2.0;
+         2.0 3.0 1.0 5.0]
+    fine_pop = [4.0, 5.0, 6.0, 15.0]
+    partial = SourceStratifiedContactMatrix(A ./ transpose(fine_pop),
+                                            base_partition, fine, fine_pop)
+
+    full = base ⊠ ConstrainedGeneralizedLift(partial; source_map=f)
+    @test population(full) ≈ fine_pop rtol=1e-12
+    T = matrix(full) * Diagonal(population(full))
+
+    # Each entry is A[p(v), u] * A[p(u), v] / C[p(u), p(v)].
+    expected = [2/3  2/3  4/3  4/3;
+                2/3  9/8  1/3  15/8;
+                4/3  1/3  8/3  2/3;
+                4/3  15/8 2/3  25/8]
+    @test T ≈ expected rtol=1e-12
+
+    # Summing T over the fine groups of base group a gives back A[a, v], for every
+    # base group a and fine group v.
+    for a in 1:2, v in 1:4
+        @test sum(T[u, v] for u in 1:4 if p[u] == a) ≈ A[a, v] rtol=1e-12
+    end
+
+    @test T ≈ transpose(T) rtol=1e-12
+    @test matrix(full ↓ f) ≈ matrix(base) rtol=1e-12
+end
+
 @testset "Parameterized constrained lift (q-parameters)" begin
     # Setup: 2 age groups × 2 SEP groups
     age = AgePartition([0, 18]; labels=["child", "adult"])
