@@ -81,6 +81,13 @@ partial = compute_source_stratified_matrix(survey, partition, partition × ses)
 the commutative-monoid laws are proved, but addition and categorical coproduct are
 distinct constructions and no coproduct universal property is claimed.
 
+CategoricalInterventions.jl also exports a `⊕`, which composes intervention programs
+and is a different operation. It is associative, with the empty program as identity,
+but not commutative in general, and it throws when two interventions on the same
+target overlap in time with no rule for combining them. The two are separate functions,
+so with both packages loaded by `using`, a bare `⊕` is an error. Use
+`import ContACT: ⊕` for contact matrices, or write `ContACT.:⊕(a, b)`.
+
 `⊗` is Kronecker stratification of a contact matrix, not the slice-category pullback
 used to stratify an epidemic model. Model stratification belongs to AlgebraicPetri's
 `typed_product`; constructing a contact matrix over a product partition is a separate
