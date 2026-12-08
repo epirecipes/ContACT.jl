@@ -45,8 +45,7 @@ does for `generalize`'s block lift, and `constrainedLift_spec` does here.
 
 Results 4 to 6 are `constrainedLift_spec`. The symmetric-totals hypothesis is what
 alignment provides: it makes the source-coarsened totals the symmetrised base totals
-`(C + Cᵀ)/2`, except where a base total of at most `1e-8` has no observed contacts and
-is left at zero.
+`(C + Cᵀ)/2`, and it throws when a positive base total has no observed contacts.
 
 Symmetric source-coarsened totals are also necessary: by `coarsen_preserves_symmetry`,
 any symmetric lift that preserves every marginal coarsens to `coarsenSources A p`, so

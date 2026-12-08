@@ -183,10 +183,9 @@ constrained lifts split it to match a source-stratified intermediate matrix.
 
 Coarsening the result along the projection `P × Q → P` returns the symmetrised base
 matrix, which is `cm` itself when `cm` is exactly reciprocal, together with `cm`'s
-population. This holds to roundoff in floating point. The one exception is in the
-constrained lifts: a base total of at most `1e-8` contacts that the intermediate
-matrix never observes is left at zero (see [`align_source_stratified_matrix`](@ref)).
-See [`generalize`](@ref) and [`constrained_generalize`](@ref) for the inputs each lift
+population. This holds to roundoff in floating point. The constrained lifts reject a
+positive base total that the intermediate matrix never observes (see
+[`align_source_stratified_matrix`](@ref)). See [`generalize`](@ref) and [`constrained_generalize`](@ref) for the inputs each lift
 accepts.
 
 # Example

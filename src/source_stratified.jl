@@ -327,8 +327,8 @@ ContACT attempts to infer it, for example as the projection
 # Returns
 A `SourceStratifiedContactMatrix` whose total contacts, summed over the source
 groups in each base group, equal the symmetrised base total contacts
-`(C + Cᵀ)/2`, where `C[i,j] = M[i,j]·N_j`. A base total of at most `1e-8` for
-which `partial` observes no contacts is left at zero; a larger one throws. The
+`(C + Cᵀ)/2`, where `C[i,j] = M[i,j]·N_j`. A positive base total for which
+`partial` observes no contacts throws, so every nonzero base total is matched. The
 source population is `partial`'s, rescaled within each base group to sum to the
 base population.
 """
@@ -374,7 +374,7 @@ function align_source_stratified_matrix(
                     fmap[source] == base_source || continue
                     aligned_counts[target, source] *= scale
                 end
-            elseif desired > 1e-8
+            elseif desired > 0
                 throw(ArgumentError(
                     "cannot align target group $target and source base group $base_source: observed total is zero but base total is $desired"))
             end
