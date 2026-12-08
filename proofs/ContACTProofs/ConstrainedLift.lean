@@ -10,24 +10,27 @@ import Mathlib.LinearAlgebra.Matrix.NonsingularInverse
 
 # Constrained Lift Properties
 
-A constrained lift reconstructs a fine matrix over a product partition P x Q
-from a coarse reciprocal matrix over P and source-stratified intermediate
-observations. The key categorical property is that coarsening the lift along
-the projection P x Q -> P recovers the base matrix.
+Three lemmas in total-contact (count) space, used elsewhere. Despite the file name,
+none of them is a theorem about the constrained lift (`⊠` with a
+`ConstrainedGeneralizedLift`, `constrained_generalize` in `src/constrained_lift.jl`):
+nothing here models its block arithmetic, and no theorem covers it.
 
-We formalize this in the total-contact (count) space where:
+Conventions:
 - C_fine[i,j] is the total contacts between fine groups i and j
-- C_base[I,J] = sum over f(i)=I, f(j)=J of C_fine[i,j] (coarsening)
-- Reciprocity: C[i,j] = C[j,i]
+- coarsenCounts C f I J = sum over f(i)=I, f(j)=J of C[i,j]
 
 ## Summary of Results
 
 | # | Result | Status |
 |---|--------|--------|
 | 1 | Proportionate transport with equal marginals is symmetric | ✅ |
-| 2 | Assembly of blocks preserves coarsening | ✅ |
-| 3 | Structural zeros (fiber) are preserved by assembly | ✅ |
+| 2 | Coarsening a matrix whose block sums are `blockTotal` returns `blockTotal` | ✅ |
+| 3 | A fibre whose rows and columns are all zero coarsens to a zero row and column | ✅ |
 
+Result 2 is the definition of `coarsenCounts` restated: its hypothesis is its
+conclusion written entrywise. The work of showing that a particular lift has those block
+sums is done by whoever applies it, as `coarsenTotal_blockLift` in `ContactCat.lean`
+does for `generalize`'s block lift.
 -/
 
 /-- Proportionate transport: C[i,j] = r[i] * c[j] / T.
@@ -56,8 +59,9 @@ noncomputable def coarsenCounts {m n : ℕ}
              ∑ j ∈ Finset.univ.filter (fun j => f j = J),
              C i j
 
-/-- If we construct C_fine by placing blocks for each base pair (I,J) such that
-    the block sum equals blockTotal I J, then coarsening recovers blockTotal. -/
+/-- If every block sum of `C` equals `blockTotal I J`, coarsening `C` returns
+    `blockTotal`. The hypothesis is the conclusion written entrywise; this restates
+    `coarsenCounts` in a form `coarsenTotal_blockLift` can apply. -/
 theorem coarsen_block_assembly {m n : ℕ}
     (f : Fin m → Fin n)
     (blockTotal : Fin n → Fin n → ℝ)

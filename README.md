@@ -218,7 +218,7 @@ The `proofs/` directory contains machine-checked proofs of:
 | Block lifts with kernels summing to one, the construction `generalize` uses (`⊠` with a `GeneralizedLift`), have a morphism back to their symmetrised base; in `MeanContacts`, coarsening one returns the symmetrised base | `ContactCat.lean` | ✅ |
 | Coarsening functoriality (unweighted count model) | `Coarsening.lean` | ✅ |
 | Coarsening preserves total contacts (unweighted count model) | `Coarsening.lean` | ✅ |
-| **Population-weighted** coarsening functoriality (matches `coarsen`) | `Coarsening.lean` | ✅ |
+| **Population-weighted** coarsening composition law (matches `coarsen`); the identity law holds only when no participant group is empty | `Coarsening.lean` | ✅ |
 | **Population-weighted** coarsening preserves total contacts | `Coarsening.lean` | ✅ |
 | Refinement is a section of coarsening (empty coarse groups must carry no contacts) | `Refinement.lean` | ✅ |
 | That section law with no side condition, where no coarse population is zero | `Refinement.lean` | ✅ |
@@ -233,8 +233,8 @@ The `proofs/` directory contains machine-checked proofs of:
 | Stratification = Kronecker product, with Julia linear-index layout | `Stratification.lean` | ✅ |
 | Stratification distributes over composition | `Stratification.lean` | ✅ |
 | Symmetrisation–composition commutativity (positive populations) | `Commutativity.lean` | ✅ |
-| Symmetrisation–stratification commutativity (iff coupling symmetric) | `Stratification.lean` | ✅ |
-| Constrained-lift coarsening recovery, symmetry & structural zeros | `ConstrainedLift.lean` | ✅ |
+| Symmetrisation–stratification commutativity (iff coupling symmetric), when every stratum's population is `c·N` for one constant `c`, as with `stratify`'s default | `Stratification.lean` | ✅ |
+| Coarsening a block matrix returns its block totals (`coarsen_block_assembly`, a restatement of coarsening used by the block-lift theorem above, not a result about the constrained lift) | `ConstrainedLift.lean` | ✅ |
 | Eliminating groups from a next-generation matrix in two steps equals eliminating them at once, where both steps are defined (quotient formula, over a field) | `Elimination.lean` | ✅ |
 | Given that the first elimination is defined, the second is defined exactly when the joint one is (over a field) | `Elimination.lean` | ✅ |
 | Relabelling the groups commutes with elimination, so the order in which groups are listed does not matter | `Elimination.lean` | ✅ |

@@ -843,6 +843,43 @@ end
     @test group_labels(labelled)[4:6] == ["South:[0,18)", "South:[18,65)", "South:65+"]
 end
 
+# Stratification.lean proves that ↔ commutes with ⊗ for a symmetric coupling, with every
+# stratum's population equal to c·N for one constant c. These cases pin that domain.
+@testset "symmetrisation commutes with stratification only when every stratum has population c·N" begin
+    p = AgePartition([0, 18, 65])
+    pop = [100.0, 1.0e6, 0.5]
+    M = [2.0 1.0 0.5; 1.0 3.0 1.0; 0.5 1.0 1.5] .+ [0.0 0.4 0.0; 0.0 0.0 0.2; 0.3 0.0 0.0]
+    cm = ContactMatrix(M, p, pop)
+    D = [1.0 0.3; 0.3 2.0]
+    sym_then_strat(; kw...) = matrix(stratify(↔(cm), D; kw...))
+    strat_then_sym(; kw...) = matrix(↔(stratify(cm, D; kw...)))
+
+    # The default split N/2 in each stratum, and any other single constant.
+    @test strat_then_sym() ≈ sym_then_strat() rtol = 1e-12
+    P_half = hcat(0.5 .* pop, 0.5 .* pop)
+    @test strat_then_sym(stratum_populations=P_half) ≈
+          sym_then_strat(stratum_populations=P_half) rtol = 1e-12
+
+    # A different constant in each stratum: the cross-stratum blocks are symmetrised at
+    # c₁·N_i and c₂·N_j, so the two orders differ.
+    c = (0.4, 0.6)
+    P_split = hcat(c[1] .* pop, c[2] .* pop)
+    lhs = strat_then_sym(stratum_populations=P_split)
+    rhs = sym_then_strat(stratum_populations=P_split)
+    n = length(pop)
+    for i in 1:n, j in 1:n
+        # Row (stratum 1, group i), column (stratum 2, group j).
+        expected = (D[1, 2] * M[i, j] * c[2] * pop[j] + D[2, 1] * M[j, i] * c[1] * pop[i]) /
+                   (2 * c[2] * pop[j])
+        @test lhs[i, n + j] ≈ expected rtol = 1e-12
+    end
+    @test !isapprox(lhs, rhs; rtol=1e-2)
+
+    # An asymmetric coupling breaks the law even at the default split.
+    D_asym = [1.0 0.3; 0.5 2.0]
+    @test !isapprox(matrix(↔(stratify(cm, D_asym))), matrix(stratify(↔(cm), D_asym)); rtol=1e-2)
+end
+
 # stratify_coarsen regroups the sums of coarsen(stratify(...), f) without building the
 # stratified matrix, so the two routes must agree to roundoff, carry the same population
 # and labels, and accept and reject the same inputs.

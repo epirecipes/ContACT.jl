@@ -26,8 +26,10 @@ writing `R = rescale M r c` relative to the `MeanContacts` matrix `M`.
 A morphism applied directly in the wrong representation is not natural —
 `symmetrise_not_natural_naive` is a concrete `2 × 2` counterexample. `transport`
 conjugates a morphism written in its home representation, and `transport_naturality`
-holds for *any* operation, which is how `src/unit_semantics.jl` makes `↔`, `↓`, `↑`
-and `⊗` natural at once.
+holds for *any* operation at a fixed partition and population. `src/unit_semantics.jl`
+uses the same conjugation for `↔`, `↓`, `↑` and `⊗`, but `↓`, `↑` and `⊗` change the
+partition and population, so they are not instances of this theorem; their naturality
+is regression-tested in Julia.
 
 For symmetrisation the transport has a closed form: `symmetriseAt`, the ordinary
 `MeanContacts` symmetrisation at the effective population `v_k = N_k · r_k / c_k`.
