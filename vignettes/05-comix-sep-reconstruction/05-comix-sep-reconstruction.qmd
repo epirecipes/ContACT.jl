@@ -165,15 +165,36 @@ end
 
 ## Targeted Control Analysis
 
-Compute type-reproduction numbers for targeted interventions:
+The type-reproduction number of a set of target groups is the threshold for
+controlling the epidemic by acting on those groups alone. It is defined only when
+the remaining groups cannot sustain transmission on their own: the spectral radius
+of their block of the next-generation matrix must be below 1. Otherwise no control
+applied to the target groups can stop the epidemic, and
+`type_reproduction_number` throws an `ArgumentError`.
+
+At the scale of the reconstructed matrix (transmissibility 1), the groups outside
+the high-SEP targets sustain transmission by themselves:
 
 ```{julia}
-# Target high-SEP groups for vaccination
 # In the 12-group product partition, high-SEP groups are those with
 # factor index 2 in the SEP dimension
-Tg = type_reproduction_number(full_assort, [3, 4, 7, 8, 11, 12])
+high_sep = [3, 4, 7, 8, 11, 12]
+println("R₀: ", basic_reproduction_number(full_assort))
+try
+    type_reproduction_number(full_assort, high_sep)
+catch err
+    println(err.msg)
+end
+```
+
+Targeting the high-SEP groups is an option only for a smaller `R₀`. With
+transmissibility calibrated to `R₀ = 1.3`, the targeted control is defined:
+
+```{julia}
+β = calibrate_transmissibility(full_assort, 1.3)
+Tg = type_reproduction_number(full_assort, high_sep; transmissibility=β)
 threshold = control_threshold(Tg)
-effort = control_effort(full_assort, [3, 4, 7, 8, 11, 12], threshold)
+effort = control_effort(full_assort, high_sep, threshold)
 println("Type reproduction number: $Tg")
 println("Control threshold: $threshold")
 println("Control effort: $effort")

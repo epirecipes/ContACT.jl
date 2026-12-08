@@ -21,28 +21,16 @@ K[target, source]).
 
 Compute tₐ, the largest solution to `1 - t = exp(-α·t)` in [0,1].
 
-Returns 0 when α ≤ 1 (subcritical). For α > 1, uses bisection on the
-unique positive root.
+Returns 0 when α ≤ 1 (subcritical). For α > 1, finds the unique positive root by
+bisection and refines it with one Newton step.
+
+Differentiable with respect to `α` by automatic differentiation, except at `α = 1`,
+where the final size has a kink.
 """
 function solve_final_size_scalar(α::Real)
-    α = Float64(α)
     isfinite(α) && α >= 0 || throw(ArgumentError("α must be finite and non-negative"))
-    α <= 1.0 && return 0.0
-
-    # f(t) = 1 - t - exp(-αt); f(0)=0, f(ε)>0 for small ε when α>1, f(1)<0
-    # The positive root is in (0, 1).
-    lo, hi = 1e-10, 1.0 - 1e-15
-    for _ in 1:100
-        mid = (lo + hi) / 2
-        val = 1.0 - mid - exp(-α * mid)
-        if val > 0
-            lo = mid
-        else
-            hi = mid
-        end
-        (hi - lo) < 1e-14 && break
-    end
-    (lo + hi) / 2
+    α <= 1 && return zero(float(α))
+    _final_size_newton_step(_final_size_bisection(α, zero(α), 1e-10, 1.0 - 1e-15), α, zero(α))
 end
 
 """
@@ -52,10 +40,12 @@ Compute t_{α,γ}, the largest solution to `t = 1 - exp(-α·t - γ)` in [0,1].
 
 This extends the basic final-size equation with an external force of infection γ.
 For γ = 0, this reduces to `solve_final_size_scalar(α)`.
+
+Differentiable with respect to `α` and `γ` by automatic differentiation, except at
+`α = 1, γ = 0`. At `γ = 0` the derivative with respect to `γ` is the one-sided
+derivative from `γ > 0`.
 """
 function solve_final_size_ext(α::Real, γ::Real)
-    α = Float64(α)
-    γ = Float64(γ)
     isfinite(α) && α >= 0 || throw(ArgumentError("α must be finite and non-negative"))
     isfinite(γ) && γ >= 0 || throw(ArgumentError("γ must be finite and non-negative"))
 
@@ -64,16 +54,23 @@ function solve_final_size_ext(α::Real, γ::Real)
     # g(1) = 1 - exp(-α - γ) - 1 = -exp(-α - γ) < 0
     # When γ > 0, there is always a positive root.
     # When γ = 0 and α ≤ 1, only root is 0.
-    if γ == 0.0
-        return solve_final_size_scalar(α)
+    if γ == 0
+        α == 1 && return zero(float(α + γ))
+        t = α < 1 ? 0.0 : _final_size_bisection(α, γ, 1e-10, 1.0 - 1e-15)
+    else
+        # With γ > 0, g(0) > 0 and g(1) < 0, so root in (0,1)
+        t = _final_size_bisection(α, γ, 0.0, 1.0)
     end
+    _final_size_newton_step(t, α, γ)
+end
 
-    # With γ > 0, g(0) > 0 and g(1) < 0, so root in (0,1)
-    lo, hi = 0.0, 1.0
+# Bisection for the root of `g(t) = 1 - exp(-α·t - γ) - t` in `[lo, hi]`, where
+# `g(lo) > 0 > g(hi)`. The midpoints are plain floats, so automatic differentiation
+# sees the result as a constant; `_final_size_newton_step` supplies the derivative.
+function _final_size_bisection(α::Real, γ::Real, lo::Float64, hi::Float64)
     for _ in 1:100
         mid = (lo + hi) / 2
-        val = 1.0 - exp(-α * mid - γ) - mid
-        if val > 0
+        if 1 - exp(-α * mid - γ) - mid > 0
             lo = mid
         else
             hi = mid
@@ -83,16 +80,29 @@ function solve_final_size_ext(α::Real, γ::Real)
     (lo + hi) / 2
 end
 
+# One Newton step on `g(t) = 1 - exp(-α·t - γ) - t` from a root `t` found numerically.
+# Since `g(t) ≈ 0`, the derivative of the result with respect to `α` and `γ` is the one
+# the implicit function theorem gives, `-g_α / g_t`, whatever derivative automatic
+# differentiation assigns to `t` itself. This holds for first derivatives only.
+function _final_size_newton_step(t, α::Real, γ::Real)
+    e = exp(-α * t - γ)
+    t - (1 - e - t) / (α * e - 1)
+end
+
 """
     solve_final_size_vector(K, π; maxiter=10000, tol=1e-12)
 
 Solve the multitype final-size equation `1 - τⱼ = exp(-(1/πⱼ) Σᵢ πᵢ τᵢ Kᵢⱼ)`
 for the vector τ (paper convention: K[i,j] = infections from i to j-individuals).
 
-Returns the largest non-trivial solution via fixed-point iteration.
-Returns zeros if R₀ ≤ 1.
+Returns the largest non-trivial solution via fixed-point iteration, and zeros if the
+spectral radius of `K` restricted to the groups with `πⱼ > 0` is at most 1. A group
+with `πⱼ = 0` has `τⱼ = 0`. Warns if the iteration does not converge within `maxiter`
+steps.
 
-Throws `ArgumentError` if the iteration does not converge within `maxiter` steps.
+The result can be differentiated with respect to `K` and `π`. It has no derivative
+where that spectral radius is exactly 1, nor where a group's final size is exactly
+zero because no chain of infection reaches it from a group that sustains transmission.
 """
 function solve_final_size_vector(K::AbstractMatrix{<:Real}, π::AbstractVector{<:Real};
                                  maxiter::Int=10000, tol::Real=1e-12)
@@ -101,30 +111,49 @@ function solve_final_size_vector(K::AbstractMatrix{<:Real}, π::AbstractVector{<
     all(x -> isfinite(x) && x >= 0, K) || throw(ArgumentError("K must be non-negative"))
     _validate_population_fractions(π)
 
-    # Check R₀
-    R0 = maximum(abs.(eigvals(K)))
-    R0 > 1.0 || return zeros(k)
+    S = findall(>(0), π)
+    τ_root = _without_derivative(_final_size_vector_root, K, π, S, maxiter, tol)
+    τ_S = _final_size_vector_newton_step(τ_root, K[S, S], π[S])
+    length(S) == k && return τ_S
+    position = zeros(Int, k)
+    position[S] = 1:length(S)
+    [position[j] > 0 ? τ_S[position[j]] : zero(τ_S[1]) for j in 1:k]
+end
 
-    # Fixed-point iteration: τⱼ ← 1 - exp(-(1/πⱼ) Σᵢ πᵢ τᵢ Kᵢⱼ)
-    # Start near the scalar solution
-    τ = fill(solve_final_size_scalar(R0), k)
-    for iter in 1:maxiter
-        τ_new = zeros(k)
-        for j in 1:k
-            if π[j] == 0
-                τ_new[j] = 0.0
-                continue
-            end
-            exponent = sum(π[i] * τ[i] * K[i, j] / π[j] for i in 1:k if π[i] > 0)
-            τ_new[j] = 1.0 - exp(-exponent)
-        end
-        if maximum(abs.(τ_new .- τ)) < tol
-            return τ_new
-        end
+# The final-size equation on the groups `S` with πⱼ > 0, written as τ = 1 - exp(-B τ)
+# with `B[j, i] = πᵢ Kᵢⱼ / πⱼ`.
+_final_size_operator(K_S, π_S) = permutedims(K_S) .* transpose(π_S) ./ π_S
+
+# The solution on the groups `S`, found by fixed-point iteration. It is called through
+# `_without_derivative`: the derivative comes from `_final_size_vector_newton_step`.
+function _final_size_vector_root(K::AbstractMatrix{<:Real}, π::AbstractVector{<:Real},
+                                 S::Vector{Int}, maxiter::Int, tol::Real)
+    B = _final_size_operator(Float64.(K[S, S]), Float64.(π[S]))
+    R0 = _spectral_radius(B)
+    R0 > 1.0 || return zeros(length(S))
+    # Fixed-point iteration τ ← 1 - exp(-B τ), started near the scalar solution.
+    τ = fill(solve_final_size_scalar(R0), length(S))
+    for _ in 1:maxiter
+        τ_new = 1 .- exp.(-(B * τ))
+        maximum(abs.(τ_new .- τ)) < tol && return τ_new
         τ = τ_new
     end
     @warn "solve_final_size_vector did not converge in $maxiter iterations (residual=$(maximum(abs.(τ))))"
     τ
+end
+
+# One Newton step for G(τ) = τ - 1 + exp(-B τ), whose Jacobian is I - diag(exp(-B τ)) B.
+# At the solution this is the implicit-function-theorem derivative of τ with respect to
+# `K` and `π`. Elimination without row exchanges has positive pivots exactly when the
+# Jacobian is invertible here; otherwise the solution is returned as it is.
+function _final_size_vector_newton_step(τ, K_S, π_S)
+    T = float(promote_type(eltype(K_S), eltype(π_S)))
+    B = _final_size_operator(K_S, π_S)
+    e = exp.(-(B * τ))
+    F = lu(I - e .* B, NoPivot(); check=false)
+    issuccess(F) && all(>(0), diag(F.U)) || return τ .+ zero(T)
+    G = τ .- 1 .+ e
+    τ .- vec(_nopivot_lu_solve(F, reshape(G, :, 1)))
 end
 
 # Validate that π is a valid population fraction vector
@@ -149,6 +178,15 @@ Result type for epidemic bounds, holding lower and upper values.
 struct EpidemicBounds{T}
     lower::T
     upper::T
+end
+
+# Bounds whose two ends have different number types, as automatic differentiation can
+# produce, are converted to a common type.
+EpidemicBounds(lower::Real, upper::Real) =
+    EpidemicBounds{promote_type(typeof(lower), typeof(upper))}(lower, upper)
+function EpidemicBounds(lower::AbstractVector{<:Real}, upper::AbstractVector{<:Real})
+    T = promote_type(eltype(lower), eltype(upper))
+    EpidemicBounds{Vector{T}}(collect(T, lower), collect(T, upper))
 end
 
 Base.show(io::IO, b::EpidemicBounds) = print(io, "[$(b.lower), $(b.upper)]")
@@ -282,9 +320,8 @@ end
 
 # κ(x) = max(0, x - 1 - log(x)), auxiliary for final-size bounds
 function κ(x::Real)
-    x = Float64(x)
-    x <= 1.0 && return 0.0
-    x - 1.0 - log(x)
+    x <= 1 && return zero(float(x))
+    x - 1 - log(x)
 end
 
 """
@@ -308,48 +345,39 @@ function final_size_bounds(K::AbstractMatrix{<:Real}, π::AbstractVector{<:Real}
     _validate_population_fractions(π)
 
     active = findall(x -> x > 0, π)
-    lower = zeros(k)
-    upper = zeros(k)
+    T = float(promote_type(eltype(K), eltype(π)))
 
     if info == :col
         # Theorem 3.3: known column sums
         col_sums = vec(sum(K; dims=1))
 
         # y* = min_j(πⱼ · t_{cⱼ}), y* = max_j(πⱼ · t_{cⱼ})
-        yt_vals = [π[j] * solve_final_size_scalar(col_sums[j]) for j in active]
+        yt_vals = π[active] .* solve_final_size_scalar.(col_sums[active])
         y_lower = minimum(yt_vals)
         y_upper = maximum(yt_vals)
 
-        for i in 1:k
-            if π[i] == 0
-                lower[i] = 0.0
-                upper[i] = 0.0
-            else
-                lower[i] = 1.0 - exp(-col_sums[i] / π[i] * y_lower)
-                upper[i] = 1.0 - exp(-col_sums[i] / π[i] * y_upper)
-            end
-        end
+        lower = _final_size_from_force.(col_sums, π, y_lower)
+        upper = _final_size_from_force.(col_sums, π, y_upper)
     else
-        # Theorem 3.4: known row sums
+        # Theorem 3.4: known row sums. The lower bound 0 is always valid.
         row_sums = vec(sum(K; dims=2))
+        lower = zeros(T, k)
 
-        for i in 1:k
-            if π[i] == 0
-                lower[i] = 0.0
-                upper[i] = 0.0
-                continue
-            end
-            lower[i] = 0.0  # always valid
-
-            # Kᵢ = (1/πᵢ) Σ_{j≠i} πⱼ κ(rⱼ)
-            Ki = (1.0 / π[i]) * sum(π[j] * κ(row_sums[j]) for j in active if j != i;
-                                    init=0.0)
-            upper[i] = solve_final_size_ext(row_sums[i], Ki)
-        end
+        # Kᵢ = (1/πᵢ) Σ_{j≠i} πⱼ κ(rⱼ). Groups with πⱼ = 0 contribute nothing.
+        others = (ones(k, k) - I) * (π .* κ.(row_sums))
+        upper = _final_size_with_external.(row_sums, others, π)
     end
 
     EpidemicBounds(lower, upper)
 end
+
+# `t_{r, e/p}`, the final-size upper bound of a group with population fraction `p`, row
+# sum `r` and external force `e/p`, and 0 for an empty group.
+_final_size_with_external(r, e, p) = p == 0 ? zero(float(r * e / one(p))) : solve_final_size_ext(r, e / p)
+
+# `1 - exp(-(c/p)·y)`, the final size of a group with population fraction `p` and column
+# sum `c` under a force of infection `y`, and 0 for an empty group.
+_final_size_from_force(c, p, y) = p == 0 ? zero(float(c * y / one(p))) : 1 - exp(-c / p * y)
 
 """
     final_size_bounds(cm::ContactMatrix; info=:col, transmissibility=1, recovery_rate=1)
@@ -391,8 +419,9 @@ function total_final_size_bounds(K::AbstractMatrix{<:Real}, π::AbstractVector{<
     if info == :col
         # From Theorem 3.3: weighted sum of per-type bounds
         bounds = final_size_bounds(K, π; info=:col)
-        lo = sum(π[i] * bounds.lower[i] for i in active; init=0.0)
-        hi = sum(π[i] * bounds.upper[i] for i in active; init=0.0)
+        # Both bounds are 0 for groups with πᵢ = 0.
+        lo = sum(π .* bounds.lower)
+        hi = sum(π .* bounds.upper)
         return EpidemicBounds(lo, hi)
     end
 
@@ -400,65 +429,68 @@ function total_final_size_bounds(K::AbstractMatrix{<:Real}, π::AbstractVector{<
     row_sums = vec(sum(K; dims=2))
 
     # Lower bound: min_i(πᵢ · t_{rᵢ})
-    lo_vals = [π[i] * solve_final_size_scalar(row_sums[i]) for i in active]
+    lo_vals = π[active] .* solve_final_size_scalar.(row_sums[active])
     lo = minimum(lo_vals)
 
     # Upper bound τ*: solve for λ* via Eq. (11)
     # Check if all rᵢ ≤ 1 → τ* = 0
     if all(row_sums[i] <= 1.0 for i in active)
-        return EpidemicBounds(lo, 0.0)
+        return EpidemicBounds(lo, zero(lo))
     end
 
     hi = _solve_total_final_size_upper(row_sums, π, active)
     return EpidemicBounds(lo, hi)
 end
 
-# Solve for the upper bound τ* on total final size (Theorem 3.5).
-function _solve_total_final_size_upper(row_sums::Vector{Float64},
-                                        π::AbstractVector{<:Real},
-                                        active::Vector{Int})
-    # The equation for λ*: LHS(λ) = RHS(λ)
-    # LHS(λ) = Σᵢ πᵢ [log((1 + λrᵢ)/λ)]₊
-    # RHS(λ) = Σᵢ rᵢπᵢ [1 - λ/(1 + λrᵢ)]₊
-    # Equivalently: h(λ) = LHS(λ) - RHS(λ) = 0
-
-    function h(λ)
-        lhs = 0.0
-        rhs = 0.0
-        for i in active
-            ri = row_sums[i]
-            πi = Float64(π[i])
-            val = log((1.0 + λ * ri) / λ)
-            if val > 0
-                lhs += πi * val
-            end
-            frac = 1.0 - λ / (1.0 + λ * ri)
-            if frac > 0
-                rhs += ri * πi * frac
-            end
-        end
-        lhs - rhs
+# Solve for the upper bound τ* on total final size (Theorem 3.5). λ* is found by
+# bisection through `_without_derivative` and refined by one Newton step on `h`, which
+# carries the derivative with respect to the row sums and `π`.
+function _solve_total_final_size_upper(row_sums::AbstractVector{<:Real},
+                                       π::AbstractVector{<:Real},
+                                       active::Vector{Int})
+    λ_root = _without_derivative(_total_final_size_multiplier, row_sums, π, active)
+    if isnan(λ_root)
+        # h has no root: fall back to the sum of the per-type final sizes.
+        return sum(π[active] .* solve_final_size_scalar.(row_sums[active]))
     end
+    h, dh = _total_final_size_equation(λ_root, row_sums, π, active)
+    λ_star = λ_root - h / dh
+    r = row_sums[active]
+    sum(π[active] .* max.(zero(λ_star), 1 .- λ_star ./ (1 .+ λ_star .* r)))
+end
 
-    # Bisection on λ ∈ (0, large)
-    # As λ → 0⁺: LHS → ∞, RHS → Σ rᵢπᵢ (bounded), so h → +∞
-    # As λ → ∞: log((1+λr)/λ) = log(r + 1/λ) → log(r), bounded;
-    #            1 - λ/(1+λr) = 1/(1+λr) → 0, so RHS → 0
-    # Need to find where h crosses zero
+# h(λ) = LHS(λ) - RHS(λ), with LHS(λ) = Σᵢ πᵢ [log((1 + λrᵢ)/λ)]₊ and
+# RHS(λ) = Σᵢ rᵢπᵢ [1 - λ/(1 + λrᵢ)]₊, and its derivative with respect to λ.
+function _total_final_size_equation(λ, row_sums, π, active)
+    T = typeof(float(λ * first(row_sums) * first(π)))
+    h = zero(T)
+    dh = zero(T)
+    for i in active
+        ri, πi = row_sums[i], π[i]
+        if log((1 + λ * ri) / λ) > 0
+            h += πi * log((1 + λ * ri) / λ)
+            dh -= πi / (λ * (1 + λ * ri))
+        end
+        if 1 - λ / (1 + λ * ri) > 0
+            h -= ri * πi * (1 - λ / (1 + λ * ri))
+            dh += ri * πi / (1 + λ * ri)^2
+        end
+    end
+    h, dh
+end
+
+# The root λ* of `h`, by bisection on λ ∈ (0, large), or NaN if `h` stays positive.
+# As λ → 0⁺, LHS → ∞ and RHS stays bounded, so h → +∞. As λ → ∞, LHS → Σᵢ πᵢ [log rᵢ]₊
+# and RHS → 0.
+function _total_final_size_multiplier(row_sums::AbstractVector{<:Real},
+                                      π::AbstractVector{<:Real}, active::Vector{Int})
+    h(λ) = first(_total_final_size_equation(λ, row_sums, π, active))
     λ_lo = 1e-10
     λ_hi = 100.0
-
-    # Expand upper bound if needed
     while h(λ_hi) > 0 && λ_hi < 1e10
         λ_hi *= 10.0
     end
-
-    if h(λ_hi) > 0
-        # h is always positive — use fallback
-        return sum(Float64(π[i]) * solve_final_size_scalar(row_sums[i]) for i in active)
-    end
-
-    # Bisection
+    h(λ_hi) > 0 && return NaN
     for _ in 1:200
         λ_mid = (λ_lo + λ_hi) / 2
         if h(λ_mid) > 0
@@ -468,18 +500,7 @@ function _solve_total_final_size_upper(row_sums::Vector{Float64},
         end
         (λ_hi - λ_lo) < 1e-12 * λ_lo && break
     end
-    λ_star = (λ_lo + λ_hi) / 2
-
-    # Compute τ* = Σᵢ πᵢ [1 - λ*/(1 + λ*rᵢ)]₊
-    τ_star = 0.0
-    for i in active
-        ri = row_sums[i]
-        val = 1.0 - λ_star / (1.0 + λ_star * ri)
-        if val > 0
-            τ_star += Float64(π[i]) * val
-        end
-    end
-    τ_star
+    (λ_lo + λ_hi) / 2
 end
 
 """
@@ -514,22 +535,23 @@ function epidemic_uncertainty(matrices::AbstractVector{<:ContactMatrix};
                               transmissibility::Real=1, recovery_rate::Real=1)
     isempty(matrices) && throw(ArgumentError("matrices must be non-empty"))
 
-    r0_vals = Float64[]
-    fs_vals = Float64[]
-
-    for cm in matrices
-        K_contact = next_generation_matrix(cm;
-            transmissibility=transmissibility, recovery_rate=recovery_rate)
-        K_paper = Matrix(transpose(K_contact))
-        pop = population(cm)
-        π = pop ./ sum(pop)
-        push!(r0_vals, maximum(abs.(eigvals(K_paper))))
-
-        τ = solve_final_size_vector(K_paper, π)
-        τ_bar = sum(π[i] * τ[i] for i in eachindex(π) if π[i] > 0; init=0.0)
-        push!(fs_vals, τ_bar)
+    r0_lo, fs_lo = _r0_and_total_final_size(first(matrices), transmissibility, recovery_rate)
+    r0_hi, fs_hi = r0_lo, fs_lo
+    for cm in Iterators.drop(matrices, 1)
+        r0, fs = _r0_and_total_final_size(cm, transmissibility, recovery_rate)
+        r0_lo, r0_hi = min(r0_lo, r0), max(r0_hi, r0)
+        fs_lo, fs_hi = min(fs_lo, fs), max(fs_hi, fs)
     end
 
-    (r0=EpidemicBounds(minimum(r0_vals), maximum(r0_vals)),
-     final_size=EpidemicBounds(minimum(fs_vals), maximum(fs_vals)))
+    (r0=EpidemicBounds(r0_lo, r0_hi), final_size=EpidemicBounds(fs_lo, fs_hi))
+end
+
+# R₀ and the total final size Σᵢ πᵢτᵢ of one contact matrix.
+function _r0_and_total_final_size(cm::ContactMatrix, transmissibility::Real, recovery_rate::Real)
+    K_contact = next_generation_matrix(cm;
+        transmissibility=transmissibility, recovery_rate=recovery_rate)
+    K_paper = Matrix(transpose(K_contact))
+    pop = population(cm)
+    π = pop ./ sum(pop)
+    _spectral_radius(K_paper), sum(π .* solve_final_size_vector(K_paper, π))
 end

@@ -206,7 +206,9 @@ theorem coarsenPop_comp {l m n : ℕ}
 /-- **Functoriality of the population-weighted coarsening**:
     `weightedCoarsen M N (g ∘ f) = weightedCoarsen (weightedCoarsen M N f) (coarsenPop N f) g`.
     The intermediate population is the aggregated `coarsenPop N f`. This is the
-    README's coarsening functoriality for the operation the code ships. -/
+    README's coarsening composition law for the operation the code ships. The
+    identity law fails off normal form (`weightedCoarsen_id_not_id`), so this is
+    not functoriality. -/
 theorem weightedCoarsen_functorial {l m n : ℕ}
     (M : Matrix (Fin l) (Fin l) ℝ) (N : Fin l → ℝ)
     (f : Fin l → Fin m) (g : Fin m → Fin n)

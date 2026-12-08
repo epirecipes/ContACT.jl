@@ -81,6 +81,13 @@ partial = compute_source_stratified_matrix(survey, partition, partition × ses)
 the commutative-monoid laws are proved, but addition and categorical coproduct are
 distinct constructions and no coproduct universal property is claimed.
 
+CategoricalInterventions.jl also exports a `⊕`, which composes intervention programs
+and is a different operation. It is associative, with the empty program as identity,
+but not commutative in general, and it throws when two interventions on the same
+target overlap in time with no rule for combining them. The two are separate functions,
+so with both packages loaded by `using`, a bare `⊕` is an error. Use
+`import ContACT: ⊕` for contact matrices, or write `ContACT.:⊕(a, b)`.
+
 `⊗` is Kronecker stratification of a contact matrix, not the slice-category pullback
 used to stratify an epidemic model. Model stratification belongs to AlgebraicPetri's
 `typed_product`; constructing a contact matrix over a product partition is a separate
@@ -211,7 +218,7 @@ The `proofs/` directory contains machine-checked proofs of:
 | Block lifts with kernels summing to one, the construction `generalize` uses (`⊠` with a `GeneralizedLift`), have a morphism back to their symmetrised base; in `MeanContacts`, coarsening one returns the symmetrised base | `ContactCat.lean` | ✅ |
 | Coarsening functoriality (unweighted count model) | `Coarsening.lean` | ✅ |
 | Coarsening preserves total contacts (unweighted count model) | `Coarsening.lean` | ✅ |
-| **Population-weighted** coarsening functoriality (matches `coarsen`) | `Coarsening.lean` | ✅ |
+| **Population-weighted** coarsening composition law (matches `coarsen`); the identity law holds only when no participant group is empty | `Coarsening.lean` | ✅ |
 | **Population-weighted** coarsening preserves total contacts | `Coarsening.lean` | ✅ |
 | Refinement is a section of coarsening (empty coarse groups must carry no contacts) | `Refinement.lean` | ✅ |
 | That section law with no side condition, where no coarse population is zero | `Refinement.lean` | ✅ |
@@ -226,8 +233,11 @@ The `proofs/` directory contains machine-checked proofs of:
 | Stratification = Kronecker product, with Julia linear-index layout | `Stratification.lean` | ✅ |
 | Stratification distributes over composition | `Stratification.lean` | ✅ |
 | Symmetrisation–composition commutativity (positive populations) | `Commutativity.lean` | ✅ |
-| Symmetrisation–stratification commutativity (iff coupling symmetric) | `Stratification.lean` | ✅ |
-| Constrained-lift coarsening recovery, symmetry & structural zeros | `ConstrainedLift.lean` | ✅ |
+| Symmetrisation–stratification commutativity (iff coupling symmetric), when every stratum's population is `c·N` for one constant `c`, as with `stratify`'s default | `Stratification.lean` | ✅ |
+| Coarsening a block matrix returns its block totals (`coarsen_block_assembly`, a restatement of coarsening used by the block-lift theorem above, not a result about the constrained lift) | `ConstrainedLift.lean` | ✅ |
+| Eliminating groups from a next-generation matrix in two steps equals eliminating them at once, where both steps are defined (quotient formula, over a field) | `Elimination.lean` | ✅ |
+| Given that the first elimination is defined, the second is defined exactly when the joint one is (over a field) | `Elimination.lean` | ✅ |
+| Relabelling the groups commutes with elimination, so the order in which groups are listed does not matter | `Elimination.lean` | ✅ |
 | Reprojection reciprocity at the target population (incl. empty groups) | `Reprojection.lean` | ✅ |
 | Reprojection preserves the grand total of contacts at the target population, summed over all pairs (incl. empty groups) | `Reprojection.lean` | ✅ |
 | Reprojection is the identity on matrices already reciprocal at the target | `Reprojection.lean` | ✅ |
@@ -254,6 +264,12 @@ mean-contacts units — a documented limitation pinned by regression test rather
 proof. Ordinary use, merging adjacent strata of an ordered activity partition, satisfies
 the condition automatically.
 
+The elimination rows hold over any field, where elimination is defined when `1 - K_ee`
+is invertible. `eliminate_groups` defines it on a narrower domain, where the spectral
+radius of the eliminated block `K_ee` is below 1, so the two routes agree wherever both
+are computed. That they are defined on the same matrices there rests on M-matrix
+theory, and is pinned by a regression test rather than a proof.
+
 The weighted-coarsening and empty-group theorems model the exact arithmetic the
 Julia code runs (population-weighted averaging and the zero-population branch),
 not only the simplified count-space model; the count-space theorems are retained
@@ -279,6 +295,52 @@ Build proofs with:
 ```bash
 cd proofs && lake build
 ```
+
+## Automatic Differentiation
+
+The epidemic quantities computed from a contact matrix can be differentiated with
+[ForwardDiff](https://github.com/JuliaDiff/ForwardDiff.jl),
+[ReverseDiff](https://github.com/JuliaDiff/ReverseDiff.jl) (with or without a compiled tape), 
+[Mooncake](https://github.com/chalk-lab/Mooncake.jl) and
+[Enzyme](https://github.com/EnzymeAD/Enzyme.jl) (forward and reverse mode). 
+The derivative rules are package extensions: they load when the AD package is loaded, and ContACT itself depends on none of them.
+
+```julia
+using ContACT, ForwardDiff
+
+cm = ↔(ContactMatrix([2.0 1.0 0.5; 1.0 3.0 1.0; 0.5 1.0 1.5], AgePartition([0, 18, 65]),
+                     [1000.0, 3000.0, 500.0]))
+
+# R₀ is linear in transmissibility, so this derivative is R₀ at transmissibility 1.
+ForwardDiff.derivative(β -> basic_reproduction_number(cm; transmissibility=β), 0.3)
+```
+
+These derivatives are tested on every backend listed above:
+
+| Quantity | Differentiated with respect to |
+|----------|--------------------------------|
+| `basic_reproduction_number` (R₀) | `transmissibility` |
+| `type_reproduction_number` | `transmissibility` |
+| `control_effort` | `transmissibility` |
+| `eliminate_groups`, `reduce_onto` | the entries of the next-generation matrix |
+| `solve_final_size_vector` | the next-generation matrix and the population fractions |
+| `final_size_bounds` | the next-generation matrix |
+| `total_final_size_bounds` | the next-generation matrix and the population fractions |
+| `epidemic_uncertainty` | `transmissibility` |
+| `basic_reproduction_number` of `↔(cm)` | the entries of the contact matrix `cm` |
+
+The last row differentiates through building the `ContactMatrix`. With Enzyme this needs
+runtime activity, because the `ContactMatrix` holds fixed data, its partition and
+population, next to the entries being differentiated. Use
+`Enzyme.set_runtime_activity(Enzyme.Reverse)` (or `Enzyme.Forward`) as the mode, for
+example `AutoEnzyme(mode=Enzyme.set_runtime_activity(Enzyme.Reverse))` with
+DifferentiationInterface. The other rows need no setting.
+
+R₀ and the type-reproduction number are spectral radii of a next-generation matrix `K`, not of the contact matrix. The spectral radius `ρ` of the contact matrix in the operator table is proportional to R₀, with `R₀ = transmissibility / recovery_rate · ρ`.
+
+These derivatives exist only where the dominant eigenvalue of `K` is real, positive and not repeated. Elsewhere ContACT throws an `ArgumentError` rather than return a wrong derivative.
+
+The final sizes have no derivative at the epidemic threshold, where R₀ is exactly 1. Only first derivatives are supported.
 
 ## Installation
 

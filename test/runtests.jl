@@ -6,6 +6,10 @@ using LinearAlgebra
 using Catlab
 using Catlab.CategoricalAlgebra
 using Catlab.Programs: @relation
+using ForwardDiff
+using ChainRulesCore: frule, rrule, NoTangent
+import DifferentiationInterface as DI
+import Enzyme, Mooncake, ReverseDiff
 
 # Resolve ambiguity: use ContACT's operators explicitly
 import ContACT: ⊕, ⊗, ↓, ↑, ⤊, ⊠, ▷, ↔, ρ, ×
@@ -837,6 +841,43 @@ end
 
     labelled = stratify([cm, cm], coupling; stratum_labels=["North", "South"])
     @test group_labels(labelled)[4:6] == ["South:[0,18)", "South:[18,65)", "South:65+"]
+end
+
+# Stratification.lean proves that ↔ commutes with ⊗ for a symmetric coupling, with every
+# stratum's population equal to c·N for one constant c. These cases pin that domain.
+@testset "symmetrisation commutes with stratification only when every stratum has population c·N" begin
+    p = AgePartition([0, 18, 65])
+    pop = [100.0, 1.0e6, 0.5]
+    M = [2.0 1.0 0.5; 1.0 3.0 1.0; 0.5 1.0 1.5] .+ [0.0 0.4 0.0; 0.0 0.0 0.2; 0.3 0.0 0.0]
+    cm = ContactMatrix(M, p, pop)
+    D = [1.0 0.3; 0.3 2.0]
+    sym_then_strat(; kw...) = matrix(stratify(↔(cm), D; kw...))
+    strat_then_sym(; kw...) = matrix(↔(stratify(cm, D; kw...)))
+
+    # The default split N/2 in each stratum, and any other single constant.
+    @test strat_then_sym() ≈ sym_then_strat() rtol = 1e-12
+    P_half = hcat(0.5 .* pop, 0.5 .* pop)
+    @test strat_then_sym(stratum_populations=P_half) ≈
+          sym_then_strat(stratum_populations=P_half) rtol = 1e-12
+
+    # A different constant in each stratum: the cross-stratum blocks are symmetrised at
+    # c₁·N_i and c₂·N_j, so the two orders differ.
+    c = (0.4, 0.6)
+    P_split = hcat(c[1] .* pop, c[2] .* pop)
+    lhs = strat_then_sym(stratum_populations=P_split)
+    rhs = sym_then_strat(stratum_populations=P_split)
+    n = length(pop)
+    for i in 1:n, j in 1:n
+        # Row (stratum 1, group i), column (stratum 2, group j).
+        expected = (D[1, 2] * M[i, j] * c[2] * pop[j] + D[2, 1] * M[j, i] * c[1] * pop[i]) /
+                   (2 * c[2] * pop[j])
+        @test lhs[i, n + j] ≈ expected rtol = 1e-12
+    end
+    @test !isapprox(lhs, rhs; rtol=1e-2)
+
+    # An asymmetric coupling breaks the law even at the default split.
+    D_asym = [1.0 0.3; 0.5 2.0]
+    @test !isapprox(matrix(↔(stratify(cm, D_asym))), matrix(stratify(↔(cm), D_asym)); rtol=1e-2)
 end
 
 # stratify_coarsen regroups the sums of coarsen(stratify(...), f) without building the
@@ -1822,6 +1863,521 @@ end
     @test sr ≈ maximum(abs.(eigvals(M)))
 end
 
+# Derivative rules for the spectral radius (ext/ContACTForwardDiffExt.jl,
+# ext/ContACTChainRulesCoreExt.jl), all built on `ContACT._dominant_eigentriple`.
+@testset "Spectral radius derivatives" begin
+    SR = ContACT._spectral_radius
+    function central_difference(f, X; h=1e-6)
+        map(CartesianIndices(X)) do k
+            Xp = copy(X); Xp[k] += h
+            Xm = copy(X); Xm[k] -= h
+            (f(Xp) - f(Xm)) / 2h
+        end
+    end
+    X = [2.0 1.0 0.5; 0.3 3.0 1.0; 0.7 0.2 1.5]
+    g = ForwardDiff.gradient(SR, X)
+
+    @testset "ForwardDiff matches central differences" begin
+        @test g ≈ central_difference(SR, X) atol = 1e-7
+    end
+
+    @testset "ChainRules forward and reverse rules agree with ForwardDiff" begin
+        ρ_val, pullback = rrule(SR, X)
+        @test ρ_val ≈ SR(X) rtol = 1e-12
+        @test pullback(1.0)[2] ≈ g rtol = 1e-12
+        @test pullback(2.5)[2] ≈ 2.5 .* g rtol = 1e-12
+        Ẋ = [0.1 -0.4 0.2; 0.3 0.0 -0.1; 0.5 0.2 0.7]
+        ρ_fwd, dρ = frule((NoTangent(), Ẋ), SR, X)
+        @test ρ_fwd ≈ SR(X) rtol = 1e-12
+        @test dρ ≈ sum(g .* Ẋ) atol = 1e-12
+    end
+
+    @testset "an eigenvalue -ρ of equal modulus does not block the derivative" begin
+        # [0 a; b 0] has eigenvalues ±√(ab); ρ = √(ab) is simple.
+        a, b = 2.0, 3.0
+        A = [0.0 a; b 0.0]
+        gA = ForwardDiff.gradient(SR, A)
+        @test gA[1, 2] ≈ b / (2sqrt(a * b)) rtol = 1e-10
+        @test gA[2, 1] ≈ a / (2sqrt(a * b)) rtol = 1e-10
+        # Forward differences keep the matrix nonnegative. A negative diagonal entry
+        # would let -√(ab) overtake in modulus, so central differences do not apply.
+        h = 1e-7
+        forward_difference = map(CartesianIndices(A)) do k
+            Ap = copy(A); Ap[k] += h
+            (SR(Ap) - SR(A)) / h
+        end
+        @test gA ≈ forward_difference atol = 1e-6
+    end
+
+    @testset "a reducible matrix with a simple dominant eigenvalue" begin
+        # Right eigenvector (1, 0), left eigenvector (1, 1) for ρ = 2.
+        @test ForwardDiff.gradient(SR, [2.0 1.0; 0.0 1.0]) ≈ [1.0 0.0; 1.0 0.0] atol = 1e-12
+    end
+
+    @testset "no derivative where ρ is not differentiable" begin
+        @test_throws ArgumentError ForwardDiff.gradient(SR, Matrix(1.0I, 2, 2))
+        @test_throws ArgumentError ForwardDiff.gradient(SR, zeros(2, 2))
+        @test_throws ArgumentError rrule(SR, Matrix(1.0I, 2, 2))
+    end
+
+    @testset "R₀ and the type-reproduction number through ForwardDiff" begin
+        p = AgePartition([0, 18, 65])
+        cm = ↔(ContactMatrix([2.0 1.0 0.5; 1.0 3.0 1.0; 0.5 1.0 1.5], p,
+                             [1000.0, 3000.0, 500.0]))
+        # R₀ is linear in transmissibility, so its derivative is R₀ at β = 1.
+        @test ForwardDiff.derivative(β -> basic_reproduction_number(cm; transmissibility=β), 0.3) ≈
+              basic_reproduction_number(cm) rtol = 1e-10
+        T(β) = type_reproduction_number(cm, [1]; transmissibility=β)
+        @test ForwardDiff.derivative(T, 0.1) ≈ (T(0.1 + 1e-6) - T(0.1 - 1e-6)) / 2e-6 rtol = 1e-6
+    end
+
+    @testset "the Float64 value is unchanged" begin
+        @test SR(X) == maximum(abs.(eigvals(X)))
+    end
+end
+
+# The same derivatives through every supported AD package, called through
+# DifferentiationInterface. Each package reaches the spectral radius through its own
+# extension in ext/.
+@testset "Spectral radius derivatives on every AD backend" begin
+    SR = ContACT._spectral_radius
+    X = [2.0 1.0 0.5; 0.3 3.0 1.0; 0.7 0.2 1.5]
+    gX = last(rrule(SR, X))(1.0)[2]
+    cm = ↔(ContactMatrix([2.0 1.0 0.5; 1.0 3.0 1.0; 0.5 1.0 1.5], AgePartition([0, 18, 65]),
+                         [1000.0, 3000.0, 500.0]))
+    # `cm` is passed as a constant argument rather than captured: Enzyme cannot
+    # prove that a closure over it leaves it unchanged.
+    R0(b, cm) = basic_reproduction_number(cm; transmissibility=b[1])
+    Tr(b, cm) = type_reproduction_number(cm, [1]; transmissibility=b[1])
+    dTr = (Tr([0.1 + 1e-6], cm) - Tr([0.1 - 1e-6], cm)) / 2e-6
+    # With K = β·[2 1; 1 2] and target group 1, Tg = 2β + β²/(1 - 2β) and the effort is
+    # 0.6·(1 - 1/Tg); at β = 0.4, Tg = 1.6 and dTg/dβ = 14, so d(effort)/dβ = 0.6·14/1.6².
+    cm_effort = ContactMatrix([2.0 1.0; 1.0 2.0], CategoricalPartition(:sep, ["low", "high"]),
+                              [600.0, 400.0])
+    effort(b, cm) = control_effort(cm, [1]; transmissibility=b[1])
+    # Σ W∘H for H = reduce_onto(K, ι), with ι = [4, 1] keeping groups 4 and 1 in that
+    # order. With X = (I - K_ee)⁻¹ K_ek and Y = K_ke (I - K_ee)⁻¹, the gradient is W on
+    # the kept block, W Xᵀ and Yᵀ W on the off-diagonal blocks, and Yᵀ W Xᵀ on K_ee.
+    K4 = [0.2 0.5 0.1 0.0; 0.1 0.3 0.4 0.2; 0.3 0.6 0.1 0.0; 0.0 0.2 0.3 0.4]
+    ι4 = FinFunction([4, 1], 4)
+    reduced(K, ι) = sum(reduce_onto(K, ι) .* [1.0 2.0; 3.0 4.0])
+    # The same with eliminate_groups, which keeps groups 1 and 4 in increasing order.
+    eliminated(K, groups) = sum(eliminate_groups(K, groups) .* [1.0 2.0; 3.0 4.0])
+    gK4_eliminated = let k = [1, 4], e = [2, 3], W = [1.0 2.0; 3.0 4.0]
+        A = I - K4[e, e]
+        Xk = A \ K4[e, k]
+        Yk = K4[k, e] / A
+        G = zeros(4, 4)
+        G[k, k] = W
+        G[k, e] = W * Xk'
+        G[e, k] = Yk' * W
+        G[e, e] = Yk' * W * Xk'
+        G
+    end
+    gK4 = let k = [4, 1], e = [2, 3], W = [1.0 2.0; 3.0 4.0]
+        A = I - K4[e, e]
+        Xk = A \ K4[e, k]
+        Yk = K4[k, e] / A
+        G = zeros(4, 4)
+        G[k, k] = W
+        G[k, e] = W * Xk'
+        G[e, k] = Yk' * W
+        G[e, e] = Yk' * W * Xk'
+        G
+    end
+    # R₀ of the symmetrised matrix as one contact rate varies, so the derivative passes
+    # through ↔ and through building a ContactMatrix.
+    function R0_sym(b, data)
+        M_b = data.M .+ b[1] .* data.E
+        basic_reproduction_number(↔(ContactMatrix(M_b, data.partition, data.population)))
+    end
+    # `b` is entry [1, 2]; at b = 1 the matrix is the one used for `cm` above.
+    sym_data = (M=[2.0 0.0 0.5; 1.0 3.0 1.0; 0.5 1.0 1.5], E=[0.0 1.0 0.0; 0.0 0.0 0.0; 0.0 0.0 0.0],
+                partition=AgePartition([0, 18, 65]), population=[1000.0, 3000.0, 500.0])
+    dR0_sym = (R0_sym([1.0 + 1e-6], sym_data) - R0_sym([1.0 - 1e-6], sym_data)) / 2e-6
+    backends = [
+        "ForwardDiff" => DI.AutoForwardDiff(),
+        "ReverseDiff" => DI.AutoReverseDiff(),
+        "ReverseDiff, compiled tape" => DI.AutoReverseDiff(compile=true),
+        "Mooncake" => DI.AutoMooncake(),
+        "Enzyme, reverse mode" => DI.AutoEnzyme(mode=Enzyme.Reverse),
+        "Enzyme, forward mode" => DI.AutoEnzyme(mode=Enzyme.Forward),
+    ]
+    @testset "$name" for (name, backend) in backends
+        value, gradient = DI.value_and_gradient(SR, backend, X)
+        @test value == SR(X)
+        @test gradient ≈ gX rtol = 1e-10
+        # R₀ is linear in transmissibility, so its derivative is R₀ at β = 1.
+        @test DI.gradient(R0, backend, [0.3], DI.Constant(cm)) ≈ [basic_reproduction_number(cm)] rtol = 1e-10
+        @test DI.gradient(Tr, backend, [0.1], DI.Constant(cm)) ≈ [dTr] rtol = 1e-6
+        @test DI.gradient(effort, backend, [0.4], DI.Constant(cm_effort)) ≈ [0.6 * 14 / 1.6^2] rtol = 1e-10
+        @test DI.gradient(reduced, backend, K4, DI.Constant(ι4)) ≈ gK4 rtol = 1e-10
+        # The eliminated groups are listed out of order on purpose.
+        @test DI.gradient(eliminated, backend, K4, DI.Constant([3, 2])) ≈ gK4_eliminated rtol = 1e-10
+        # A ContactMatrix built inside the function holds constant data next to the
+        # differentiated matrix, so Enzyme needs runtime activity here.
+        sym_backend = backend isa DI.AutoEnzyme ?
+            DI.AutoEnzyme(mode=Enzyme.set_runtime_activity(backend.mode)) : backend
+        @test DI.gradient(R0_sym, sym_backend, [1.0], DI.Constant(sym_data)) ≈ [dR0_sym] rtol = 1e-6
+    end
+end
+
+# The final-size solvers find their roots by iteration and take one Newton step from the
+# root, which gives the implicit-function-theorem derivative.
+@testset "Final-size derivatives on every AD backend" begin
+    # A central difference, as the reference where there is no closed form.
+    function central_difference(f, x, data; h=1e-6)
+        g = similar(x)
+        for i in eachindex(x)
+            e = zero(x)
+            e[i] = h
+            g[i] = (f(x + e, data) - f(x - e, data)) / 2h
+        end
+        g
+    end
+    τ_weighted(K, data) = sum(data.w .* solve_final_size_vector(K, data.π))
+    # With one group, τ = t solves t = 1 - exp(-m t), so dτ/dm = t(1 - t) / (1 - m(1 - t)).
+    t = solve_final_size_scalar(2.5)
+    one_group = (π=[1.0], w=[1.0])
+    d_one_group = [t * (1 - t) / (1 - 2.5 * (1 - t));;]
+    # Two disconnected groups with the same K_jj = 1.8, so the dominant eigenvalue of K is
+    # repeated. Each τⱼ = t, and with J = 1 - 1.8(1 - t) the implicit function theorem
+    # gives dτⱼ/dKⱼⱼ = t(1 - t)/J and dτⱼ/dKᵢⱼ = (1 - t) t πᵢ/πⱼ / J.
+    t = solve_final_size_scalar(1.8)
+    J = 1 - 1.8 * (1 - t)
+    two_groups = (π=[0.4, 0.6], w=[1.0, 2.0])
+    d_two_groups = [t * (1 - t) / J               2 * (1 - t) * t * 0.4 / 0.6 / J;
+                    (1 - t) * t * 0.6 / 0.4 / J   2 * t * (1 - t) / J]
+    K3 = [2.0 0.5 0.3; 0.4 1.5 0.6; 0.2 0.7 1.8]
+    three_groups = (π=[0.3, 0.5, 0.2], w=[1.0, 2.0, 3.0])
+    empty_group = (π=[0.6, 0.0, 0.4], w=[1.0, 2.0, 3.0])
+    π_weighted(π, data) = sum(data.w .* solve_final_size_vector(data.K, π))
+    both_ends(b) = sum(b.lower) + 2 * sum(b.upper)
+    col_bounds(K, π) = both_ends(final_size_bounds(K, π; info=:col))
+    row_bounds(K, π) = both_ends(final_size_bounds(K, π; info=:row))
+    total_row(K, π) = both_ends(total_final_size_bounds(K, π; info=:row))
+    total_row_π(π, K) = both_ends(total_final_size_bounds(K, π; info=:row))
+    total_col(K, π) = both_ends(total_final_size_bounds(K, π; info=:col))
+    total_col_π(π, K) = both_ends(total_final_size_bounds(K, π; info=:col))
+    matrices = [↔(ContactMatrix([2.0 1.0 0.5; 1.0 3.0 1.0; 0.5 1.0 1.5], AgePartition([0, 18, 65]),
+                                [1000.0, 3000.0, 500.0])),
+                ↔(ContactMatrix([1.0 0.4 0.1; 0.4 2.0 0.3; 0.1 0.3 0.9], AgePartition([0, 18, 65]),
+                                [500.0, 1500.0, 800.0]))]
+    function uncertainty(b, matrices)
+        r = epidemic_uncertainty(matrices; transmissibility=b[1])
+        both_ends(r.r0) + both_ends(r.final_size)
+    end
+    π3 = three_groups.π
+    references = (
+        three_groups = central_difference(τ_weighted, K3, three_groups),
+        empty_group = central_difference(τ_weighted, K3, empty_group),
+        π = central_difference(π_weighted, π3, (K=K3, w=three_groups.w); h=2e-7),
+        col_bounds = central_difference(col_bounds, K3, π3),
+        row_bounds = central_difference(row_bounds, K3, π3),
+        total_row = central_difference(total_row, K3, π3),
+        total_row_π = central_difference(total_row_π, π3, K3; h=2e-7),
+        total_col = central_difference(total_col, K3, π3),
+        total_col_π = central_difference(total_col_π, π3, K3; h=2e-7),
+        uncertainty = central_difference(uncertainty, [0.6], matrices),
+    )
+    backends = [
+        "ForwardDiff" => DI.AutoForwardDiff(),
+        "ReverseDiff" => DI.AutoReverseDiff(),
+        "Mooncake" => DI.AutoMooncake(),
+        "Enzyme, reverse mode" => DI.AutoEnzyme(mode=Enzyme.Reverse),
+        "Enzyme, forward mode" => DI.AutoEnzyme(mode=Enzyme.Forward),
+    ]
+    @testset "$name" for (name, backend) in backends
+        gradient(f, x, data) = DI.gradient(f, backend, x, DI.Constant(data))
+        @test gradient(τ_weighted, [2.5;;], one_group) ≈ d_one_group rtol = 1e-10
+        @test gradient(τ_weighted, [1.8 0.0; 0.0 1.8], two_groups) ≈ d_two_groups rtol = 1e-10
+        # Below the threshold the final size is 0 near K, so its derivative is 0.
+        @test gradient(τ_weighted, [0.4 0.2; 0.3 0.5], (π=[0.3, 0.7], w=[1.0, 2.0])) == zeros(2, 2)
+        @test gradient(τ_weighted, K3, three_groups) ≈ references.three_groups atol = 1e-7
+        @test gradient(τ_weighted, K3, empty_group) ≈ references.empty_group atol = 1e-7
+        @test gradient(π_weighted, π3, (K=K3, w=three_groups.w)) ≈ references.π atol = 1e-7
+        @test gradient(col_bounds, K3, π3) ≈ references.col_bounds atol = 1e-7
+        @test gradient(row_bounds, K3, π3) ≈ references.row_bounds atol = 1e-7
+        @test gradient(total_row, K3, π3) ≈ references.total_row atol = 1e-7
+        @test gradient(total_row_π, π3, K3) ≈ references.total_row_π atol = 1e-7
+        @test gradient(total_col, K3, π3) ≈ references.total_col atol = 1e-7
+        @test gradient(total_col_π, π3, K3) ≈ references.total_col_π atol = 1e-7
+        @test gradient(uncertainty, [0.6], matrices) ≈ references.uncertainty atol = 1e-7
+    end
+end
+
+# A compiled ReverseDiff tape is recorded at one input and can be run at others. Each
+# function below is recorded at `x_record` and run at `x_run`, and the gradient must be
+# the one at `x_run`. DifferentiationInterface records and runs at the same point, so the
+# testset above cannot detect a gradient left over from recording.
+@testset "a compiled ReverseDiff tape gives the gradient at the point it is run at" begin
+    SR = ContACT._spectral_radius
+    X = [2.0 1.0 0.5; 0.3 3.0 1.0; 0.7 0.2 1.5]
+    cm = ↔(ContactMatrix([2.0 1.0 0.5; 1.0 3.0 1.0; 0.5 1.0 1.5], AgePartition([0, 18, 65]),
+                         [1000.0, 3000.0, 500.0]))
+    M = [2.0 0.0 0.5; 1.0 3.0 1.0; 0.5 1.0 1.5]
+    E = [0.0 1.0 0.0; 0.0 0.0 0.0; 0.0 0.0 0.0]
+    K3 = [2.0 0.5 0.3; 0.4 1.5 0.6; 0.2 0.7 1.8]
+    cases = [
+        # A tracked array, and a plain array of tracked numbers built from it.
+        "ρ(X)" => (SR, X, X .+ [0.5 0 0; 0 0 0.3; 0 0.2 0]),
+        "ρ(X .* X)" => (Y -> SR(Y .* Y), X, X .+ [0.5 0 0; 0 0 0.3; 0 0.2 0]),
+        # ρ depends nonlinearly on the input in both of these.
+        "R₀ of ↔ as one contact rate varies" =>
+            (b -> basic_reproduction_number(↔(ContactMatrix(M .+ b[1] .* E, cm.partition,
+                                                            cm.population))), [1.0], [1.6]),
+        "type reproduction number of two target groups" =>
+            (b -> type_reproduction_number(cm, [1, 2]; transmissibility=b[1]), [0.05], [0.08]),
+        "solve_final_size_scalar" => (p -> solve_final_size_scalar(p[1]), [2.0], [3.0]),
+        "solve_final_size_ext" => (p -> solve_final_size_ext(p[1], p[2]), [2.0, 0.3], [3.0, 0.1]),
+        "solve_final_size_vector" =>
+            (K -> sum([1.0, 2.0, 3.0] .* solve_final_size_vector(K, [0.3, 0.5, 0.2])), K3, 1.2 .* K3),
+        # Recorded above the epidemic threshold and run below it, where the gradient is 0.
+        "solve_final_size_vector, run below the threshold" =>
+            (K -> sum([1.0, 2.0, 3.0] .* solve_final_size_vector(K, [0.3, 0.5, 0.2])), K3, 0.2 .* K3),
+        "final_size_bounds, row sums" =>
+            (K -> sum(final_size_bounds(K, [0.3, 0.5, 0.2]; info=:row).upper), K3, 1.2 .* K3),
+        "total_final_size_bounds as π varies" =>
+            (π -> total_final_size_bounds(K3, π; info=:row).upper, [0.3, 0.5, 0.2], [0.7, 0.2, 0.1]),
+        "epidemic_uncertainty" =>
+            (b -> epidemic_uncertainty([cm]; transmissibility=b[1]).final_size.upper, [0.6], [0.8]),
+    ]
+    @testset "$name" for (name, (f, x_record, x_run)) in cases
+        tape = ReverseDiff.compile(ReverseDiff.GradientTape(f, x_record))
+        g = similar(x_run)
+        ReverseDiff.gradient!(g, tape, x_run)
+        @test g ≈ ForwardDiff.gradient(f, x_run) rtol = 1e-10
+        # The recording point is far enough away that its gradient is a different one.
+        @test !isapprox(ForwardDiff.gradient(f, x_record), ForwardDiff.gradient(f, x_run); rtol=1e-3)
+    end
+end
+
+# Removing groups from a next-generation matrix (`eliminate_groups`): identity,
+# composition, and the domain on which both routes of the composition are defined.
+@testset "eliminate_groups: identity, composition and domain" begin
+    using Random
+
+    @testset "eliminating no groups is the identity, on fresh storage" begin
+        K = [0.2 0.5 0.0; 0.1 0.3 0.4; 0.0 0.6 0.1]
+        H = eliminate_groups(K, Int[])
+        @test H == K
+        H[1, 1] = 9.0
+        @test K[1, 1] == 0.2
+    end
+
+    @testset "one eliminated group matches the closed form" begin
+        a, b, c, d = 1.5, 0.4, 0.7, 0.6
+        @test eliminate_groups([a b; c d], [2]) ≈ [a + b * c / (1 - d);;] rtol = 1e-14
+        @test eliminate_groups([0.5 0.4; 0.7 1.6], [1]) ≈ [1.6 + 0.7 * 0.4 / 0.5;;] rtol = 1e-14
+    end
+
+    @testset "kept groups stay in increasing index order" begin
+        K = [0.2 0.5 0.1; 0.1 0.3 0.4; 0.3 0.6 0.1]
+        k = [1, 3]
+        expected = K[k, k] + K[k, [2]] * K[[2], k] / (1 - K[2, 2])
+        @test eliminate_groups(K, [2]) ≈ expected rtol = 1e-14
+    end
+
+    @testset "eliminating A then B equals eliminating A ∪ B, on the same domain" begin
+        rng = Random.MersenneTwister(2026)
+        n_defined = 0
+        n_undefined = 0
+        domain_disagreements = 0
+        n_reordered = 0
+        max_relative_error = 0.0
+        attempt(f) = try
+            f()
+        catch err
+            err isa ArgumentError || rethrow()
+            nothing
+        end
+        for _ in 1:2000
+            n = rand(rng, 3:7)
+            K = rand(rng, n, n) .* (rand(rng, n, n) .< 0.7) .* (1.5 * rand(rng))
+            perm = Random.randperm(rng, n)
+            a = rand(rng, 1:n-2)
+            b = rand(rng, 1:n-1-a)
+            A, B = perm[1:a], perm[a+1:a+b]
+            # B in the indices of the intermediate matrix, as the docstring states.
+            kept_after_A = setdiff(1:n, A)
+            B_intermediate = [count(<=(j), kept_after_A) for j in B]
+            # eliminate_groups factorises its groups in sorted order, so the joint route
+            # factorises `A ∪ B` in a different order from the stepwise route whenever
+            # sorting changes `[A; B]`. Agreement of the values then rests on the quotient
+            # formula together with invariance under relabelling the groups
+            # (`eliminate_eliminate` and `eliminateBlock_reindex` in Elimination.lean),
+            # not on the two factorisations performing the same arithmetic. That both
+            # routes are defined on the same matrices is the M-matrix result this
+            # testset pins, which is not formalised.
+            n_reordered += sort([A; B]) != [A; B]
+            joint = attempt(() -> eliminate_groups(K, [A; B]))
+            stepwise = attempt(() -> eliminate_groups(eliminate_groups(K, A), B_intermediate))
+            if (joint === nothing) != (stepwise === nothing)
+                domain_disagreements += 1
+            elseif joint === nothing
+                n_undefined += 1
+            else
+                n_defined += 1
+                max_relative_error = max(max_relative_error,
+                                         norm(stepwise - joint) / max(1.0, norm(joint)))
+            end
+        end
+        @test domain_disagreements == 0
+        @test max_relative_error < 1e-10
+        @test n_reordered > 1500
+        # Both sides of the domain boundary are exercised.
+        @test n_defined > 200
+        @test n_undefined > 200
+    end
+
+    @testset "the domain is ρ(K_ee) < 1, not a condition on the diagonal" begin
+        # Every diagonal entry of the eliminated block is below 1, but its ρ is 1.3.
+        K = [1.0 0.1 0.1; 0.1 0.5 0.8; 0.1 0.8 0.5]
+        @test_throws ArgumentError eliminate_groups(K, [2, 3])
+        @test size(eliminate_groups(K ./ 2, [2, 3])) == (1, 1)
+        # ρ(K_ee) exactly 1.
+        @test_throws ArgumentError eliminate_groups([0.3 0.2; 0.1 1.0], [2])
+        # A zero block is allowed: infections pass through it once.
+        @test eliminate_groups([1.0 0.5 0.5; 0.5 0.0 0.0; 0.5 0.0 0.0], [2, 3]) ≈ [1.5;;] rtol = 1e-14
+        # Eliminating every group leaves an empty matrix when ρ(K) < 1.
+        @test size(eliminate_groups([0.2 0.1; 0.3 0.4], [1, 2])) == (0, 0)
+        @test_throws ArgumentError eliminate_groups([2.0 0.1; 0.3 0.4], [1, 2])
+        # Group 2 sustains transmission on its own but no chain from group 1 reaches it,
+        # so the chains from group 1 alone would sum to a finite 1 + 0.4·0.7/0.5. The
+        # function still throws, because ρ(K_ee) = 2 is the domain stated.
+        @test_throws ArgumentError eliminate_groups([1.0 0.0 0.4; 0.0 2.0 0.0; 0.7 0.0 0.5], [2, 3])
+    end
+
+    @testset "the order in which groups are listed does not change the result" begin
+        rng = Random.MersenneTwister(7)
+        for _ in 1:200
+            n = rand(rng, 3:7)
+            K = rand(rng, n, n) .* (0.4 / n)
+            groups = Random.randperm(rng, n)[1:rand(rng, 1:n-1)]
+            @test eliminate_groups(K, groups) == eliminate_groups(K, reverse(groups))
+        end
+    end
+
+    @testset "invalid inputs are rejected" begin
+        K = [0.2 0.5; 0.1 0.3]
+        @test_throws DimensionMismatch eliminate_groups([0.2 0.5 0.1; 0.1 0.3 0.4], [1])
+        @test_throws ArgumentError eliminate_groups([0.2 -0.5; 0.1 0.3], [1])
+        @test_throws ArgumentError eliminate_groups([0.2 NaN; 0.1 0.3], [1])
+        @test_throws ArgumentError eliminate_groups(K, [1, 1])
+        @test_throws ArgumentError eliminate_groups(K, [3])
+        @test_throws ArgumentError eliminate_groups(K, [0])
+    end
+
+    @testset "type_reproduction_number is ρ after eliminating the non-target groups" begin
+        g3 = CategoricalPartition(:g, ["a", "b", "c"])
+        cm3 = ContactMatrix([1.0 0.1 0.1; 0.1 0.5 0.8; 0.1 0.8 0.5], g3, [1.0, 1.0, 1.0])
+        K = next_generation_matrix(cm3; transmissibility=0.5)
+        @test type_reproduction_number(cm3, [1]; transmissibility=0.5) ≈
+              ContACT._spectral_radius(eliminate_groups(K, [2, 3])) rtol = 1e-14
+        @test type_reproduction_number(cm3, [3, 1]; transmissibility=0.5) ≈
+              ContACT._spectral_radius(eliminate_groups(K, [2])) rtol = 1e-14
+    end
+end
+
+# Reducing a next-generation matrix along an injection of groups (`reduce_onto`), with
+# the injection as a Catlab `FinFunction` that records which group of `K` each group of
+# the result is.
+@testset "reduce_onto: identity, composition along FinFunctions, and guards" begin
+    using Random
+    attempt(f) = try
+        f()
+    catch err
+        err isa ArgumentError || rethrow()
+        nothing
+    end
+
+    @testset "kept_inclusion reproduces eliminate_groups exactly" begin
+        @test collect(kept_inclusion(5, [4, 2])) == [1, 3, 5]
+        @test length(codom(kept_inclusion(5, [4, 2]))) == 5
+        rng = Random.MersenneTwister(11)
+        disagreements = 0
+        for _ in 1:500
+            n = rand(rng, 2:6)
+            K = rand(rng, n, n) .* (1.2 * rand(rng))
+            groups = Random.randperm(rng, n)[1:rand(rng, 0:n)]
+            a = attempt(() -> eliminate_groups(K, groups))
+            b = attempt(() -> reduce_onto(K, kept_inclusion(n, groups)))
+            disagreements += (a === nothing) != (b === nothing) ||
+                             (a !== nothing && a != b)
+        end
+        @test disagreements == 0
+    end
+
+    @testset "the identity and bijections only relabel" begin
+        K = [0.2 0.5 0.0; 0.1 0.3 0.4; 0.0 0.6 0.1]
+        H = reduce_onto(K, FinFunction([1, 2, 3], 3))
+        @test H == K
+        H[1, 1] = 9.0
+        @test K[1, 1] == 0.2
+        σ = [3, 1, 2]
+        @test reduce_onto(K, FinFunction(σ, 3)) == K[σ, σ]
+    end
+
+    @testset "the order of the result's groups is set by ι" begin
+        K = [0.2 0.5 0.1 0.0; 0.1 0.3 0.4 0.2; 0.3 0.6 0.1 0.0; 0.0 0.2 0.3 0.4]
+        # Groups 4 and 1 of K, in that order; groups 2 and 3 are eliminated.
+        @test reduce_onto(K, FinFunction([4, 1], 4)) ≈
+              eliminate_groups(K, [2, 3])[[2, 1], [2, 1]] rtol = 1e-14
+    end
+
+    @testset "reducing along ι then κ equals reducing along ι ∘ κ, on the same domain" begin
+        rng = Random.MersenneTwister(2027)
+        n_defined = 0
+        n_undefined = 0
+        n_unordered = 0
+        domain_disagreements = 0
+        max_relative_error = 0.0
+        for _ in 1:2000
+            n = rand(rng, 3:7)
+            K = rand(rng, n, n) .* (rand(rng, n, n) .< 0.7) .* (1.5 * rand(rng))
+            k = rand(rng, 1:n-1)
+            ι = FinFunction(Random.randperm(rng, n)[1:k], n)
+            κ = FinFunction(Random.randperm(rng, k)[1:rand(rng, 0:k-1)], k)
+            composite = compose[SkelFinSet()](κ, ι)
+            @assert composite isa FinFunction && collect(composite) == collect(ι)[collect(κ)]
+            n_unordered += !issorted(collect(ι)) || !issorted(collect(κ))
+            joint = attempt(() -> reduce_onto(K, composite))
+            stepwise = attempt(() -> reduce_onto(reduce_onto(K, ι), κ))
+            if (joint === nothing) != (stepwise === nothing)
+                domain_disagreements += 1
+            elseif joint === nothing
+                n_undefined += 1
+            else
+                n_defined += 1
+                max_relative_error = max(max_relative_error,
+                                         norm(stepwise - joint) / max(1.0, norm(joint)))
+            end
+        end
+        @test domain_disagreements == 0
+        @test max_relative_error < 1e-10
+        # Most cases use injections that are not in increasing order, which the
+        # integer interface cannot express.
+        @test n_unordered > 1000
+        @test n_defined > 200
+        @test n_undefined > 200
+    end
+
+    @testset "invalid injections are rejected" begin
+        K = [0.2 0.5 0.1; 0.1 0.3 0.4; 0.3 0.6 0.1]
+        @test_throws ArgumentError reduce_onto(K, FinFunction([1, 1], 3))
+        # Catlab accepts a FinFunction whose values leave its codomain.
+        @test_throws ArgumentError reduce_onto(K, FinFunction([1, 4], 3))
+        @test_throws ArgumentError reduce_onto(K, FinFunction([1, 2], 4))
+        @test_throws ArgumentError reduce_onto([0.2 -0.5; 0.1 0.3], FinFunction([1], 2))
+        @test_throws DimensionMismatch reduce_onto(K[1:2, :], FinFunction([1], 3))
+        @test_throws ArgumentError reduce_onto([0.3 0.2; 0.1 1.0], FinFunction([1], 2))
+        # Julia's own ∘ gives a ComposedFunction, which is not a FinFunction.
+        @test_throws MethodError reduce_onto(K, FinFunction([1, 3], 3) ∘ FinFunction([2], 2))
+        @test_throws ArgumentError kept_inclusion(3, [1, 1])
+        @test_throws ArgumentError kept_inclusion(3, [4])
+    end
+end
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Unit semantics as a groupoid of representations, and naturality of the
 # operations defined on it. Formalised in proofs/ContACTProofs/UnitSemantics.lean
@@ -2379,29 +2935,52 @@ end
     end
 
     @testset "type_reproduction_number" begin
-        # Simple 2×2 next-gen matrix with known Tg
-        # K = transmissibility/recovery * M * diag(pop)/sum(pop)
+        # K = β·M, so the non-target block is K[2,2] = 2β and Tg is defined for β < 1/2,
+        # where Tg = K11 + K12·K21/(1 - K22) = 2β + β²/(1 - 2β).
         simple_M = [2.0 1.0; 1.0 2.0]
         simple_pop = [500.0, 500.0]
         simple_cm = ContactMatrix(simple_M, sep, simple_pop)
+        β = 0.25
 
         # Target group 1 only
-        Tg = type_reproduction_number(simple_cm, [1])
-        @test Tg > 0
-        @test isfinite(Tg)
+        Tg = type_reproduction_number(simple_cm, [1]; transmissibility=β)
+        @test Tg ≈ 2β + β^2 / (1 - 2β) rtol = 1e-12
 
-        # Target all groups → should equal R0
+        # Target all groups → should equal R0, with no condition on the other groups
         Tg_all = type_reproduction_number(simple_cm, [1, 2])
         R0_val = basic_reproduction_number(simple_cm)
         @test Tg_all ≈ R0_val
 
         # Boolean mask target
-        Tg_bool = type_reproduction_number(simple_cm, [true, false])
+        Tg_bool = type_reproduction_number(simple_cm, [true, false]; transmissibility=β)
         @test Tg_bool ≈ Tg
 
         # Label-based target
-        Tg_label = type_reproduction_number(simple_cm, ["low"])
+        Tg_label = type_reproduction_number(simple_cm, ["low"]; transmissibility=β)
         @test Tg_label ≈ Tg
+    end
+
+    @testset "type_reproduction_number needs ρ(K_oo) < 1" begin
+        simple_cm = ContactMatrix([2.0 1.0; 1.0 2.0], sep, [500.0, 500.0])
+        # K[2,2] = 2β: at the boundary and beyond the non-target group sustains
+        # transmission alone.
+        @test_throws ArgumentError type_reproduction_number(simple_cm, [1]; transmissibility=0.5)
+        @test_throws ArgumentError type_reproduction_number(simple_cm, [1]; transmissibility=1.0)
+        @test_throws ArgumentError control_effort(simple_cm, [1]; transmissibility=1.0)
+
+        # Every diagonal entry of K_oo = [0.5 0.8; 0.8 0.5] is below 1, but ρ(K_oo) = 1.3.
+        g3 = CategoricalPartition(:g, ["a", "b", "c"])
+        cm3 = ContactMatrix([1.0 0.1 0.1; 0.1 0.5 0.8; 0.1 0.8 0.5], g3, [1.0, 1.0, 1.0])
+        @test_throws ArgumentError type_reproduction_number(cm3, [1])
+        # Halving transmissibility gives ρ(K_oo) = 0.65; Tg is then defined and matches
+        # the formula computed with an explicit inverse.
+        K = next_generation_matrix(cm3; transmissibility=0.5)
+        Tg_expected = maximum(abs.(eigvals(K[1:1, 1:1] + K[1:1, 2:3] * inv(I - K[2:3, 2:3]) * K[2:3, 1:1])))
+        @test type_reproduction_number(cm3, [1]; transmissibility=0.5) ≈ Tg_expected rtol = 1e-12
+
+        # A zero non-target block is allowed: infections pass through it once.
+        cm0 = ContactMatrix([1.0 0.5 0.5; 0.5 0.0 0.0; 0.5 0.0 0.0], g3, [1.0, 1.0, 1.0])
+        @test type_reproduction_number(cm0, [1]) ≈ 1.5 rtol = 1e-12
     end
 
     @testset "control_threshold" begin
@@ -2411,6 +2990,11 @@ end
         @test control_threshold(4.0) ≈ 0.75
         @test_throws ArgumentError control_threshold(-1.0)
         @test_throws ArgumentError control_threshold(Inf)
+        # An integer input still gives a float, and the threshold is differentiable:
+        # d/dTg (1 - 1/Tg) = 1/Tg² above Tg = 1, and 0 below it.
+        @test control_threshold(2) === 0.5
+        @test ForwardDiff.derivative(control_threshold, 2.0) ≈ 0.25 rtol = 1e-14
+        @test ForwardDiff.derivative(control_threshold, 0.5) == 0.0
     end
 
     @testset "control_effort" begin
@@ -2419,14 +3003,14 @@ end
         simple_cm = ContactMatrix(simple_M, sep, simple_pop)
 
         # Manual computation
-        Tg = type_reproduction_number(simple_cm, [1])
+        Tg = type_reproduction_number(simple_cm, [1]; transmissibility=0.25)
         thresh = control_threshold(Tg)
         effort = control_effort(simple_cm, [1], thresh)
         @test effort ≈ thresh * 600.0 / 1000.0
         @test effort >= 0
 
         # Keyword form should match
-        effort_kw = control_effort(simple_cm, [1])
+        effort_kw = control_effort(simple_cm, [1]; transmissibility=0.25)
         @test effort_kw ≈ effort
     end
 

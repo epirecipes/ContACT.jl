@@ -97,6 +97,62 @@ println("Generalized lift operator: \\boxtimes<TAB> gives ⊠")
 println("ρ(M) = $(round(ρ(cm); digits=2))")
 ```
 
+## Automatic Differentiation
+
+The epidemic quantities computed from a contact matrix can be differentiated with
+[ForwardDiff](https://github.com/JuliaDiff/ForwardDiff.jl),
+[ReverseDiff](https://github.com/JuliaDiff/ReverseDiff.jl) (with or without a compiled
+tape), [Mooncake](https://github.com/chalk-lab/Mooncake.jl) and
+[Enzyme](https://github.com/EnzymeAD/Enzyme.jl) (forward and reverse mode). The
+derivative rules are package extensions: they load when the AD package is loaded, and
+ContACT itself depends on none of them.
+
+```julia
+using ContACT, ForwardDiff
+
+cm = ↔(ContactMatrix([2.0 1.0 0.5; 1.0 3.0 1.0; 0.5 1.0 1.5], AgePartition([0, 18, 65]),
+                     [1000.0, 3000.0, 500.0]))
+
+# R₀ is linear in transmissibility, so this derivative is R₀ at transmissibility 1.
+ForwardDiff.derivative(β -> basic_reproduction_number(cm; transmissibility=β), 0.3)
+```
+
+These derivatives are tested on every backend listed above:
+
+| Quantity | Differentiated with respect to |
+|----------|--------------------------------|
+| `basic_reproduction_number` (R₀) | `transmissibility` |
+| `type_reproduction_number` | `transmissibility` |
+| `control_effort` | `transmissibility` |
+| `eliminate_groups`, `reduce_onto` | the entries of the next-generation matrix |
+| `solve_final_size_vector` | the next-generation matrix and the population fractions |
+| `final_size_bounds` | the next-generation matrix |
+| `total_final_size_bounds` | the next-generation matrix and the population fractions |
+| `epidemic_uncertainty` | `transmissibility` |
+| `basic_reproduction_number` of `↔(cm)` | the entries of the contact matrix `cm` |
+
+The last row differentiates through building the `ContactMatrix`. With Enzyme this needs
+runtime activity, because the `ContactMatrix` holds fixed data, its partition and
+population, next to the entries being differentiated. Use
+`Enzyme.set_runtime_activity(Enzyme.Reverse)` (or `Enzyme.Forward`) as the mode, for
+example `AutoEnzyme(mode=Enzyme.set_runtime_activity(Enzyme.Reverse))` with
+DifferentiationInterface. The other rows need no setting.
+
+R₀ and the type-reproduction number are spectral radii of a next-generation matrix
+`K`, not of the contact matrix. The spectral radius `ρ` of the contact matrix in the
+operator table is proportional to R₀, with `R₀ = transmissibility / recovery_rate · ρ`.
+
+Both derivatives come from one rule for the spectral radius of `K`, which
+differentiates its dominant eigenvalue `λ`: the derivative is `vᵀ dK u`, where `u` and
+`v` are the right and left eigenvectors of `λ` scaled so that `vᵀu = 1`. This
+derivative exists only when `λ` is real, positive and not repeated. Elsewhere the rule throws
+an `ArgumentError` rather than return a wrong derivative.
+
+The final sizes are found by iteration, and their derivatives come from one Newton step
+taken from the solution, which gives the derivative of the implicit function theorem.
+They have no derivative at the epidemic threshold, where R₀ is exactly 1. Only first
+derivatives are supported.
+
 ## Installation
 
 ```julia
