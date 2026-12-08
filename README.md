@@ -126,8 +126,22 @@ population normalisation. A universal property for the migration of the whole
 Recovery is regression-tested for all three lift types. For `GeneralizedLift` it is also
 proved in Lean: `weightedCoarsen_generalize` (`ContactCat.lean`) shows that coarsening the
 lift returns the symmetrised base matrix, which is the base itself when the base is exactly
-reciprocal. No theorem covers the constrained lifts, `ConstrainedGeneralizedLift` and
-`ParameterizedConstrainedLift`.
+reciprocal.
+
+For `ConstrainedGeneralizedLift`, `constrainedLift_spec` (`ConstrainedLift.lean`) covers
+the deterministic solver in total contacts, starting from the aligned intermediate counts:
+- **Unconditionally**, the reconstructed matrix is symmetric, and a source group with no
+  intermediate contacts gets a zero row and column.
+- **With nonnegative counts**, the matrix is nonnegative.
+- **When the source-coarsened totals are also symmetric**, summing the lift over each base
+  group's fine groups returns every aligned intermediate marginal, and coarsening the lift
+  returns those totals. That symmetry is also necessary for any reciprocal lift that keeps
+  every marginal.
+
+Alignment is not formalised. It makes the source-coarsened totals the symmetrised base
+totals, except that a block with no observed contacts and a base total of at most `1e-8` is
+left at zero. If only one orientation of such a pair was observed, the totals are not
+symmetric and the theorem does not apply. No theorem covers `ParameterizedConstrainedLift`.
 
 ## Categorical Framework
 
@@ -234,7 +248,8 @@ The `proofs/` directory contains machine-checked proofs of:
 | Stratification distributes over composition | `Stratification.lean` | ✅ |
 | Symmetrisation–composition commutativity (positive populations) | `Commutativity.lean` | ✅ |
 | Symmetrisation–stratification commutativity (iff coupling symmetric), when every stratum's population is `c·N` for one constant `c`, as with `stratify`'s default | `Stratification.lean` | ✅ |
-| Coarsening a block matrix returns its block totals (`coarsen_block_assembly`, a restatement of coarsening used by the block-lift theorem above, not a result about the constrained lift) | `ConstrainedLift.lean` | ✅ |
+| Coarsening a block matrix returns its block totals (`coarsen_block_assembly`, a restatement of coarsening used by the block-lift theorem above and the constrained-lift theorem below, not itself a result about the constrained lift) | `ConstrainedLift.lean` | ✅ |
+| Constrained lift (deterministic solver, after alignment, in total contacts) is symmetric, keeps zero source columns zero, and is nonnegative on nonnegative counts; with symmetric source-coarsened totals it returns every aligned marginal and coarsens to those totals (`constrainedLift_spec`) | `ConstrainedLift.lean` | ✅ |
 | Eliminating groups from a next-generation matrix in two steps equals eliminating them at once, where both steps are defined (quotient formula, over a field) | `Elimination.lean` | ✅ |
 | Given that the first elimination is defined, the second is defined exactly when the joint one is (over a field) | `Elimination.lean` | ✅ |
 | Relabelling the groups commutes with elimination, so the order in which groups are listed does not matter | `Elimination.lean` | ✅ |
