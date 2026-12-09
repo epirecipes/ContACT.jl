@@ -60,8 +60,9 @@ forms take the agreement as named hypotheses.
    (`computeMatrix_coarsen_zero_lambda`). These are single counterexamples: they do not
    show that calibration is necessary for every survey.
 6. **Composition.** Mapping each record's group in two steps or one gives the same
-   totals (`surveyObj_map_map`, which is `Option.map_map` lifted to the totals); this is
-   why `mapped_partition` may store one composite map. More generally, building survey
+   assignment: that is the composition law of `assignFunctor`, which is `Option.map_map`,
+   and it is why `mapped_partition` may store one composite map. `surveyObj_map_map` is
+   its consequence for the totals. More generally, building survey
    totals is a functor from the assignments of a fixed survey, with fixed weights, to
    contact structures (`surveyFunctor`, induced by the natural transformation
    `surveyNat`, whose naturality is `surveyObj_map`). The functor lands on the totals
@@ -332,8 +333,8 @@ theorem computeMatrix_coarsen_calibrated_of_assign {P K : Type*} [Fintype P] [Fi
 -- ═══════════════════════════════════════════════════════════════════════════
 
 /-- Mapping each record's group along `f` and then `g` builds the same totals as mapping
-    it along `g ∘ f`. This is `Option.map_map` lifted to the totals, and it is what
-    `mapped_partition` relies on when it stores one composite map in place of two. -/
+    it along `g ∘ f`: the consequence for the totals of `Option.map_map`, the record-level
+    law that lets `mapped_partition` store one composite map in place of two. -/
 theorem surveyObj_map_map {P K : Type*} [Fintype P] [Fintype K] {m n l : ℕ}
     (p : P → Option (Fin m)) (c : K → Option (Fin m)) (r : K → P) (w : P → ℝ)
     (f : Fin m → Fin n) (g : Fin n → Fin l) :

@@ -270,7 +270,7 @@ The `proofs/` directory contains machine-checked proofs of:
 | Survey totals (weighted contacts and participant mass) built at a coarse partition that agrees with the partition map (each record's coarse group is the image of its fine group, and the same records are dropped) are the pushforward of those built at the fine one, for any weights | `Survey.lean` | ✅ |
 | On such a coarse partition, `compute_matrix` then `coarsen` equals `compute_matrix` at the coarse partition when the population is the participant mass (`population=nothing`), for any nonnegative weights | `Survey.lean` | ✅ |
 | The same with an external population calibrated within each coarse participant fibre; counterexamples show neither the calibration nor a nonzero calibration constant can be dropped (on one survey, each can give a different matrix) | `Survey.lean` | ✅ |
-| Building survey totals (not the matrix) is a functor from the record assignments of a fixed survey, with fixed weights, to contact structures: the totals at the fine assignment mapped along `g ∘ f` are the fine totals pushed forward along `f`, then `g` | `Survey.lean` | ✅ |
+| Building survey totals (not the matrix) is a functor from the record assignments of a fixed survey, with fixed weights, and the partition maps compatible with them, to contact structures: each compatible map gives a morphism of the totals, and composites go to composites | `Survey.lean` | ✅ |
 | The agreement `agrees_on` checks (every participant, and the contacts of participants with a group) suffices for both results above | `Survey.lean` | ✅ |
 | Coarsening functoriality (unweighted count model) | `Coarsening.lean` | ✅ |
 | Coarsening preserves total contacts (unweighted count model) | `Coarsening.lean` | ✅ |
@@ -385,16 +385,31 @@ These derivatives are tested on every backend listed above:
 | `total_final_size_bounds` | the next-generation matrix and the population fractions |
 | `epidemic_uncertainty` | `transmissibility` |
 | `basic_reproduction_number` of `↔(cm)` | the entries of the contact matrix `cm` |
+| `coarsen` (`↓`), in `MeanContacts` and `ContactCounts` | the entries of the contact matrix, and its population, including a population that reaches zero from above while its group's contact column stays zero |
+| `refine` (`↑`), in `MeanContacts` and `ContactCounts` | the entries of the coarse matrix, and the split of the fine population |
+| `transport_population`, in all three representations | the target population, including at the source population itself |
 
-The last row differentiates through building the `ContactMatrix`. With Enzyme this needs
-runtime activity, because the `ContactMatrix` holds fixed data, its partition and
-population, next to the entries being differentiated. Use
+The last four rows differentiate through building the `ContactMatrix`. With Enzyme
+this needs runtime activity when the partition holds floating-point data, such as an
+`AgePartition`'s age limits or a `CategoricalPartition` with numeric levels, because the
+`ContactMatrix` keeps that fixed data next to the values being differentiated.
+Coarsening over a `CategoricalPartition` with string levels needs no setting. Use
 `Enzyme.set_runtime_activity(Enzyme.Reverse)` (or `Enzyme.Forward`) as the mode, for
 example `AutoEnzyme(mode=Enzyme.set_runtime_activity(Enzyme.Reverse))` with
 DifferentiationInterface. The other rows need no setting.
 
-Coarsening (`↓`) can be differentiated with Mooncake and Enzyme only: it allocates
-`Float64` arrays, which ForwardDiff and ReverseDiff cannot write their number types into.
+A compiled ReverseDiff tape through these operations is valid only while the same groups
+have zero population as when the tape was recorded. The tape replays the branch it
+recorded. Through `coarsen`, the fine groups of a coarse group that was empty then get a
+zero derivative. A matrix not in `MeanContacts` is converted first, so the same applies
+to a fine group that was empty then, even when its coarse group was not.
+
+At a population of exactly zero, `coarsen` takes its empty-group branch, which gives the
+group a weight of zero. That is the one-sided derivative only when the group's contact
+column is held at zero as its population reaches zero. If the column vanishes together
+with the population, as in a one-group matrix `M = [t;;]` with population `[t]`, the
+coarsened value is `t` for `t > 0` with right derivative 1, but AD returns 0 at `t = 0`.
+
 
 R₀ and the type-reproduction number are spectral radii of a next-generation matrix `K`, not of the contact matrix. The spectral radius `ρ` of the contact matrix in the operator table is proportional to R₀, with `R₀ = transmissibility / recovery_rate · ρ`.
 

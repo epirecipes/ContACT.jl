@@ -28,6 +28,32 @@ end
 
 # The values of an argument whose entries may be AD numbers. AD extensions add methods.
 _primal_values(x) = x
+
+# Zero and positivity tests on the value of a possibly AD number, ignoring its
+# derivative. ForwardDiff's `Dual` compares its partials as well as its value, so
+# `Dual(0, 1) == 0` is false and `Dual(0, 1) > 0` is true; a zero-population guard
+# written with `==` or `>` would be skipped for a population being differentiated.
+_iszero_value(x) = iszero(_primal_values(x))
+_ispositive_value(x) = _primal_values(x) > 0
+_isvalid_entry(x) = (v = _primal_values(x); isfinite(v) && v >= 0)
+
+# The element type to sum populations in. Integers are summed as floats, so that a small
+# integer type such as `UInt8` cannot overflow; floats, rationals and AD number types
+# keep their own type.
+_accumulation_type(::Type{T}) where {T} = T <: Integer ? float(T) : T
+
+# The total of `values` over each fibre of `fmap`, in `T`. Float16 and Float32 values are
+# summed in Float64 and rounded once at the end: summed in their own type, 1 added to
+# 16_777_216 in Float32 is lost, so a split that sums exactly to a representable total
+# would come out short. Every other type, AD number types included, is summed in itself.
+function _fibre_totals(::Type{T}, values, fmap, n) where {T}
+    S = T <: Union{Float16,Float32} ? Float64 : T
+    totals = zeros(S, n)
+    for i in eachindex(fmap)
+        totals[fmap[i]] += values[i]
+    end
+    T === S ? totals : T.(totals)
+end
 _is_reversediff_tracked(x) = false
 function _record_without_derivative end
 

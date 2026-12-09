@@ -46,7 +46,7 @@ end
 
 # Assignments of a partition map as a `Vector{Int}`, for use in loops. This helper fixes
 # the type so those loops run faster.
-# `f.mapping` has the abstract type `FinFunction`, so loops indexing `collect(f.mapping)`
+# `f.mapping` is a `FinFunction`, whose data is untyped, so loops indexing `collect(f.mapping)`
 # give the same results but run more slowly and allocate more memory.
 _assignments(f::PartitionMap) = convert(Vector{Int}, collect(f.mapping))::Vector{Int}
 
@@ -58,8 +58,16 @@ function _partition_map(domain::P, codomain::Q,
         "assignments length $(length(assignments)) ≠ domain groups $n_domain"))
     all(1 .<= assignments .<= n_codomain) || throw(ArgumentError(
         "all assignments must be in 1:$n_codomain"))
-    PartitionMap{D,E,P,Q}(domain, codomain, FinFunction(assignments, n_codomain))
+    # `collect` copies, so a caller who later changes `assignments` cannot change the map.
+    PartitionMap{D,E,P,Q}(domain, codomain, FinFunction(collect(Int, assignments), n_codomain))
 end
+
+# Two maps are equal when they have equal domains and codomains and send every group to
+# the same group. Without this, `==` would compare the stored `FinFunction`s by identity.
+Base.:(==)(f::PartitionMap, g::PartitionMap) =
+    f.domain == g.domain && f.codomain == g.codomain && _assignments(f) == _assignments(g)
+Base.hash(f::PartitionMap, h::UInt) =
+    hash((f.domain, f.codomain, _assignments(f)), hash(:PartitionMap, h))
 
 function PartitionMap{D,E}(domain::P, codomain::Q,
                            assignments::AbstractVector{Int}) where {D,E,P<:AbstractPartition{D},Q<:AbstractPartition{E}}
@@ -211,7 +219,8 @@ where N_j is the population of fine group j and N_J = Σ_{j∈f⁻¹(J)} N_j.
 Written in `MeanContacts` and carried to the other representations by the
 representation isomorphisms, so that
 `reinterpret_units(coarsen(cm, f), s) ≈ coarsen(reinterpret_units(cm, s), f)` — exact
-in real arithmetic, agreeing to about 15 significant digits in floating point.
+in real arithmetic, agreeing to about the input's floating-point precision (15 significant
+digits in `Float64`).
 The population-weighted average above is the `MeanContacts` form of a plain sum of
 total contacts over the fibres; those weights are not valid in the other
 representations, so the formula is not applied to them directly.
@@ -229,15 +238,16 @@ function _coarsen_mean(cm::ContactMatrix, f::PartitionMap)
     n_coarse = n_groups(f.codomain)
     fmap = _assignments(f)
 
-    pop_coarse = zeros(Float64, n_coarse)
-    for j in 1:n_fine
-        pop_coarse[fmap[j]] += pop[j]
-    end
+    # Arrays take their element types from the inputs, so that AD number types such as
+    # ForwardDiff's `Dual` and ReverseDiff's `TrackedReal` can be stored in them.
+    Tp = _accumulation_type(eltype(pop))
+    Tw = typeof(one(Tp) / one(Tp))
+    pop_coarse = _fibre_totals(Tp, pop, fmap, n_coarse)
 
-    M_coarse = zeros(Float64, n_coarse, n_coarse)
+    M_coarse = zeros(promote_type(eltype(M), Tw), n_coarse, n_coarse)
     for j in 1:n_fine
         J = fmap[j]
-        weight_j = pop_coarse[J] > 0 ? pop[j] / pop_coarse[J] : 0.0
+        weight_j = _ispositive_value(pop_coarse[J]) ? pop[j] / pop_coarse[J] : zero(Tw)
         for i in 1:n_fine
             I = fmap[i]
             M_coarse[I, J] += weight_j * M[i, j]

@@ -949,6 +949,19 @@ end
     qb = IntervalPartition{:age,Rational{BigInt}}([0, big(1)//3]; labels=["a", "b"])
     @test qa == qb && hash(qa) == hash(qb) && length(Set([qa, qb])) == 1
 
+    # PartitionMap copies the vector it is given, and compares by its groups; lifting
+    # maps to mapped partitions respects composition.
+    v = [1, 1, 2]
+    fv = PartitionMap(a, b, v)
+    v[1] = 99
+    @test collect(fv.mapping) == [1, 1, 2]
+    @test fv == PartitionMap(a, b, [1, 1, 2]) && hash(fv) == hash(PartitionMap(a, b, [1, 1, 2]))
+    @test fv != PartitionMap(a, b, [1, 2, 2])
+    @test partition_map(mapped_partition(f)) == PartitionMap(a, b, [1, 1, 2])
+    lift_g = mapped_partition_map(PartitionMap(mapped_partition(f), c, [1, 1]))
+    @test lift_g ∘ mapped_partition_map(f) == PartitionMap(a, lift_g.codomain, [1, 1, 1])
+    @test lift_g.codomain == mapped_partition(g ∘ f)
+
     # A partition type defined outside ContACT is equal to itself and hashes, and so is
     # a mapped partition built on it.
     ext = ExternalPartition(["all"])
@@ -2356,6 +2369,9 @@ end
         "Enzyme, reverse mode" => DI.AutoEnzyme(mode=Enzyme.Reverse),
         "Enzyme, forward mode" => DI.AutoEnzyme(mode=Enzyme.Forward),
     ]
+    # DifferentiationInterface does not compile a ReverseDiff tape when given constant
+    # data, so the "compiled tape" entry runs plain ReverseDiff; compiled tapes are
+    # tested directly below.
     @testset "$name" for (name, backend) in backends
         value, gradient = DI.value_and_gradient(SR, backend, X)
         @test value == SR(X)
@@ -2440,6 +2456,9 @@ end
         "Enzyme, reverse mode" => DI.AutoEnzyme(mode=Enzyme.Reverse),
         "Enzyme, forward mode" => DI.AutoEnzyme(mode=Enzyme.Forward),
     ]
+    # DifferentiationInterface does not compile a ReverseDiff tape when given constant
+    # data, so the "compiled tape" entry runs plain ReverseDiff; compiled tapes are
+    # tested directly below.
     @testset "$name" for (name, backend) in backends
         gradient(f, x, data) = DI.gradient(f, backend, x, DI.Constant(data))
         @test gradient(τ_weighted, [2.5;;], one_group) ≈ d_one_group rtol = 1e-10
@@ -2463,35 +2482,196 @@ end
 # function below is recorded at `x_record` and run at `x_run`, and the gradient must be
 # the one at `x_run`. DifferentiationInterface records and runs at the same point, so the
 # testset above cannot detect a gradient left over from recording.
-# coarsen allocates Float64 arrays, so ForwardDiff and ReverseDiff cannot differentiate
-# through it; the backends that can are tested here. The codomain is a MappedPartition,
-# which a coarsened matrix stores: Enzyme needs every field it carries to have a
-# concrete type.
-@testset "coarsening onto a mapped partition on the AD backends that support coarsen" begin
+# Coarsening allocates its arrays with the input's element types, and so does the unit
+# conversion around it, so every backend can differentiate through ↓. Its zero-population
+# guards test values only, since ForwardDiff's Dual compares its partials as well.
+@testset "Coarsening derivatives on every AD backend" begin
     eth(levels) = CategoricalPartition(:eth, levels;
         participant_col=:part_eth, contact_col=:cnt_eth)
     fine = eth(["a", "b", "c", "d"])
     f = PartitionMap(fine, eth(["X", "Y", "Z"]), [1, 2, 1, 2])
+    M0 = [2.0 1.0 0.5 0.2; 1.0 3.0 1.0 0.4; 0.5 1.0 1.5 0.3; 0.2 0.4 0.3 1.0]
     E = zeros(4, 4); E[1, 2] = 1.0; E[3, 4] = 0.5
-    data(h) = (M=[2.0 1.0 0.5 0.2; 1.0 3.0 1.0 0.4; 0.5 1.0 1.5 0.3; 0.2 0.4 0.3 1.0],
-               E=E, N=[100.0, 250.0, 80.0, 40.0], h=h, W=[1.0 2.0 3.0; 4.0 5.0 6.0; 7.0 8.0 9.0])
-    function F(b, d)
-        cm = ContactMatrix(d.M .+ b[1] .* d.E, fine, d.N)
-        sum(matrix(cm ↓ d.h) .* d.W)
-    end
+    N0 = [100.0, 250.0, 80.0, 40.0]
+    W = [1.0 2.0 3.0; 4.0 5.0 6.0; 7.0 8.0 9.0]
+
+    # The data go through DI.Constant rather than being captured: Enzyme cannot prove a
+    # closure over local variables read-only. `conv` is applied before coarsening.
+    data(h; M=M0, fine=fine, conv=identity) = (M=M, E=E, N=N0, fine=fine, h=h, W=W, conv=conv)
+    # with respect to matrix entries
+    entries(b, d) =
+        sum(matrix(d.conv(ContactMatrix(d.M .+ b[1] .* d.E, d.fine, d.N)) ↓ d.h) .* d.W)
+    # with respect to the population
+    pops(N, d) = sum(matrix(d.conv(ContactMatrix(d.M, d.fine, N)) ↓ d.h) .* d.W)
+
+    central(F, x, d) = [(F(x .+ 1e-6 .* (eachindex(x) .== k), d) -
+                         F(x .- 1e-6 .* (eachindex(x) .== k), d)) / 2e-6 for k in eachindex(x)]
+    # one-sided, for a population at zero, which cannot go negative
+    forward(F, x, d) = [(F(x .+ 1e-6 .* (eachindex(x) .== k), d) - F(x, d)) / 1e-6
+                        for k in eachindex(x)]
+
     mapped, plain = data(mapped_partition_map(f)), data(f)
-    dF = (F([0.3 + 1e-6], mapped) - F([0.3 - 1e-6], mapped)) / 2e-6
+    counts = data(mapped_partition_map(f); conv=to_counts)
+    # An age partition holds floating-point limits, which Enzyme cannot prove constant,
+    # so with Enzyme it needs runtime activity; a categorical partition does not.
+    age = AgePartition([0, 5, 18, 65])
+    aged = data(PartitionMap(age, AgePartition([0, 18, 65]), [1, 1, 2, 3]); fine=age)
+    # A zero-population group with a zero participant column, merged with another
+    # group (shared) or alone in its coarse group (own), in two representations.
+    Mz = copy(M0); Mz[:, 4] .= 0.0
+    Nz = [100.0, 250.0, 80.0, 0.0]
+    zero_cases = [data(PartitionMap(fine, eth(["X", "Y", "Z"]), map); M=Mz, conv=conv)
+                  for map in ([1, 2, 1, 2], [1, 2, 1, 3]), conv in (identity, to_counts)]
+
     backends = [
+        "ForwardDiff" => DI.AutoForwardDiff(),
+        "ReverseDiff" => DI.AutoReverseDiff(),
+        "ReverseDiff, compiled tape" => DI.AutoReverseDiff(compile=true),
         "Mooncake" => DI.AutoMooncake(),
         "Enzyme, reverse mode" => DI.AutoEnzyme(mode=Enzyme.Reverse),
         "Enzyme, forward mode" => DI.AutoEnzyme(mode=Enzyme.Forward),
     ]
+    runtime(backend) = backend isa DI.AutoEnzyme ?
+        DI.AutoEnzyme(mode=Enzyme.set_runtime_activity(backend.mode)) : backend
+    # DifferentiationInterface does not compile a ReverseDiff tape when given constant
+    # data, so the "compiled tape" entry runs plain ReverseDiff; compiled tapes are
+    # tested directly below.
     @testset "$name" for (name, backend) in backends
-        g_mapped = DI.gradient(F, backend, [0.3], DI.Constant(mapped))
-        @test g_mapped ≈ [dF] rtol = 1e-6
-        @test g_mapped ≈ DI.gradient(F, backend, [0.3], DI.Constant(plain)) rtol = 1e-12
+        g = DI.gradient(entries, backend, [0.3], DI.Constant(mapped))
+        @test g ≈ central(entries, [0.3], mapped) rtol = 1e-6
+        @test g ≈ DI.gradient(entries, backend, [0.3], DI.Constant(plain)) rtol = 1e-12
+        @test DI.gradient(entries, backend, [0.3], DI.Constant(counts)) ≈
+              central(entries, [0.3], counts) rtol = 1e-6
+        @test DI.gradient(pops, backend, N0, DI.Constant(mapped)) ≈
+              central(pops, N0, mapped) rtol = 1e-5
+        # In ContactCounts the coarsened matrix depends on the population only through
+        # the conversion from MeanContacts, which this exercises.
+        @test DI.gradient(pops, backend, N0, DI.Constant(counts)) ≈
+              central(pops, N0, counts) rtol = 1e-5
+        @test DI.gradient(entries, runtime(backend), [0.3], DI.Constant(aged)) ≈
+              central(entries, [0.3], aged) rtol = 1e-6
+        @test DI.gradient(pops, runtime(backend), N0, DI.Constant(aged)) ≈
+              central(pops, N0, aged) rtol = 1e-5
+        for d in zero_cases
+            @test DI.gradient(pops, runtime(backend), Nz, DI.Constant(d)) ≈
+                  forward(pops, Nz, d) rtol = 1e-4 atol = 1e-9
+        end
+    end
+
+    # A compiled tape replays the branch it recorded, so it is valid only while the same
+    # coarse groups are empty. Recorded and run at different positive populations it is
+    # right. Recorded with coarse group Z = {c, d} empty and run with it populated, it
+    # returns zeros for c and d, whose weights within Z then vary.
+    compiled_gradient(F, d, recorded, run) =
+        ReverseDiff.gradient!(similar(run), ReverseDiff.compile(
+            ReverseDiff.GradientTape(x -> F(x, d), recorded)), run)
+    moved = [120.0, 200.0, 90.0, 60.0]
+    @test compiled_gradient(pops, mapped, N0, moved) ≈ central(pops, moved, mapped) rtol = 1e-5
+    own = data(PartitionMap(fine, eth(["X", "Y", "Z"]), [1, 2, 3, 3]))
+    g_stale = compiled_gradient(pops, own, [100.0, 250.0, 0.0, 0.0], N0)
+    @test g_stale[3:4] == [0.0, 0.0]
+    @test !isapprox(g_stale, central(pops, N0, own); rtol=1e-3)
+    # The same holds for a fine group under a unit conversion. With x = (c, n) the
+    # contact counts and population of group q in ContactCounts, recorded with q empty
+    # and run with it populated, the coarse group stays populated throughout, yet the
+    # derivative with respect to c is 0 where plain ReverseDiff gives 2.
+    two = eth(["p", "q"])
+    merge = PartitionMap(two, eth(["pq"]), [1, 1])
+    q_counts(x) = sum(matrix(ContactMatrix([4.0 x[1]; 2.0 x[1]], two, [5.0, x[2]],
+                                           ContactCounts()) ↓ merge))
+    stale_q = ReverseDiff.gradient!(zeros(2), ReverseDiff.compile(
+        ReverseDiff.GradientTape(q_counts, [0.0, 0.0])), [1.0, 3.0])
+    @test stale_q[1] == 0.0
+    @test ReverseDiff.gradient(q_counts, [1.0, 3.0])[1] ≈ 2.0
+end
+
+# Refinement and population transport allocate with the input's element types too, and
+# refinement's partition map is built in a helper the AD extensions treat as constant.
+@testset "Refinement and transport derivatives on every AD backend" begin
+    backends = [
+        "ForwardDiff" => DI.AutoForwardDiff(),
+        "ReverseDiff" => DI.AutoReverseDiff(),
+        "Mooncake" => DI.AutoMooncake(),
+        "Enzyme, reverse mode" => DI.AutoEnzyme(mode=Enzyme.set_runtime_activity(Enzyme.Reverse)),
+        "Enzyme, forward mode" => DI.AutoEnzyme(mode=Enzyme.set_runtime_activity(Enzyme.Forward)),
+    ]
+    central(F, x, d) = [(F(x .+ 1e-6 .* (eachindex(x) .== k), d) -
+                         F(x .- 1e-6 .* (eachindex(x) .== k), d)) / 2e-6 for k in eachindex(x)]
+    W4 = reshape(collect(1.0:16.0), 4, 4)
+
+    # refine: the fine population must aggregate to the coarse one, so the population
+    # direction moves people between the two fine groups of one coarse group.
+    rdata(conv) = (M=[2.0 1.0; 1.0 3.0], E=[0.0 1.0; 1.0 0.0], coarse=AgePartition([0, 18]),
+                   Nc=[300.0, 500.0], fine=AgePartition([0, 5, 18, 65]),
+                   N=[100.0, 200.0, 300.0, 200.0], move=[1.0, -1.0, 0.0, 0.0], W=W4, conv=conv)
+    r_entries(b, d) = sum(matrix(refine(d.conv(ContactMatrix(d.M .+ b[1] .* d.E, d.coarse, d.Nc)),
+                                        d.fine, d.N)) .* d.W)
+    r_split(t, d) = sum(matrix(refine(d.conv(ContactMatrix(d.M, d.coarse, d.Nc)),
+                                      d.fine, d.N .+ t[1] .* d.move)) .* d.W)
+
+    # transport_population, away from the identity and at it, in every representation
+    eth(levels) = CategoricalPartition(:eth, levels;
+        participant_col=:part_eth, contact_col=:cnt_eth)
+    NF = [100.0, 250.0, 80.0, 40.0]
+    tdata(conv) = (M=[2.0 1.0 0.5 0.2; 1.0 3.0 1.0 0.4; 0.5 1.0 1.5 0.3; 0.2 0.4 0.3 1.0],
+                   fine=eth(["a", "b", "c", "d"]), N=NF, W=W4, conv=conv)
+    t_target(N, d) = sum(matrix(transport_population(d.conv(ContactMatrix(d.M, d.fine, d.N)), N)) .* d.W)
+
+    @testset "$name" for (name, backend) in backends
+        for conv in (identity, to_counts)
+            d = rdata(conv)
+            @test DI.gradient(r_entries, backend, [0.3], DI.Constant(d)) ≈
+                  central(r_entries, [0.3], d) rtol = 1e-6
+            @test DI.gradient(r_split, backend, [0.0], DI.Constant(d)) ≈
+                  central(r_split, [0.0], d) rtol = 1e-5 atol = 1e-12
+        end
+        for conv in (identity, to_counts, to_per_capita)
+            d = tdata(conv)
+            away = [130.0, 300.0, 70.0, 50.0]
+            @test DI.gradient(t_target, backend, away, DI.Constant(d)) ≈
+                  central(t_target, away, d) rtol = 1e-5 atol = 1e-12
+            # At the source population itself the entries are bitwise the input's, and
+            # the derivative is still the transport's.
+            @test DI.gradient(t_target, backend, NF, DI.Constant(d)) ≈
+                  central(t_target, NF, d) rtol = 1e-5 atol = 1e-12
+        end
     end
 end
+
+# Domain checks and zero-population guards read values only, so ForwardDiff does not
+# reject a valid zero because of its partials, and integer populations are summed as
+# floats.
+@testset "zero boundaries under ForwardDiff, and integer populations" begin
+    one_group = CategoricalPartition(:x, ["p"])
+    # M = [t], N = [t] is valid for t ≥ 0; its counts are t², with derivative 0 at 0.
+    @test ForwardDiff.derivative(
+        t -> matrix(to_counts(ContactMatrix(fill(t, 1, 1), one_group, [t])))[1], 0.0) == 0.0
+    # N = [-t] is valid for t ≤ 0, so approaching zero from below is allowed.
+    @test ForwardDiff.derivative(
+        t -> population(ContactMatrix(fill(1.0, 1, 1), one_group, [-t]))[1], 0.0) == -1.0
+    # UInt8 populations are summed as floats rather than overflowing at 256.
+    two = CategoricalPartition(:x, ["p", "q"])
+    merge = PartitionMap(two, CategoricalPartition(:x, ["pq"]), [1, 1])
+    cmu = ContactMatrix(UInt8[2 1; 1 3], two, UInt8[200, 100])
+    @test population(cmu ↓ merge) == [300.0]
+    @test matrix(cmu ↓ merge) ≈ fill((3 * 200 + 4 * 100) / 300, 1, 1)
+    @test population(cmu ↓ merge) == population((cmu ↓ PartitionMap(two, two, [1, 2])) ↓ merge)
+    # An identity transport of an integer matrix keeps every entry exactly.
+    big_entry = ContactMatrix(fill(typemax(Int), 1, 1), one_group, [1])
+    @test matrix(transport_population(big_entry, [1]))[1] === typemax(Int)
+    # Float32 and Float16 fibre totals are summed in Float64, so a split that sums
+    # exactly to a representable total is accepted and recovered.
+    for (T, big) in ((Float32, 16_777_216), (Float16, 2048))
+        three = AgePartition([0, 5, 10])
+        whole = AgePartition([0])
+        cmT = ContactMatrix(fill(T(2), 1, 1), whole, T[big + 2])
+        split = T[big, 1, 1]
+        refined = refine(cmT, three, split)
+        @test eltype(population(refined)) == T
+        @test population(refined ↓ PartitionMap(three, whole, [1, 1, 1])) == T[big + 2]
+    end
+end
+
 
 @testset "a compiled ReverseDiff tape gives the gradient at the point it is run at" begin
     SR = ContACT._spectral_radius

@@ -37,7 +37,8 @@ per participant unchanged, while the stratum populations are split, so the count
 per-capita readings do change — and carried to the other representations by the
 representation isomorphisms, so that
 `reinterpret_units(stratify(cm, D), s) ≈ stratify(reinterpret_units(cm, s), D)` — exact
-in real arithmetic, agreeing to about 15 significant digits in floating point.
+in real arithmetic, agreeing to about the input's floating-point precision (15 significant
+digits in `Float64`).
 """
 stratify(cm::ContactMatrix, coupling::AbstractMatrix{<:Real}; kwargs...) =
     _via(MeanContacts(), c -> _stratify_mean(c, coupling; kwargs...), cm)

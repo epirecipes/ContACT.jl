@@ -418,9 +418,11 @@ struct ContactMatrix{T<:Real, S<:UnitSemantics, P<:AbstractPartition}
             "matrix size $(size(M)) does not match partition with $n groups"))
         length(population) == n || throw(DimensionMismatch(
             "population length $(length(population)) does not match partition with $n groups"))
-        all(x -> isfinite(x) && x >= 0, M) ||
+        # The checks read values only: ForwardDiff's `Dual` compares its partials too, so
+        # `Dual(0, -1) >= 0` is false at a valid zero.
+        all(_isvalid_entry, M) ||
             throw(ArgumentError("contact matrix entries must be finite and non-negative"))
-        all(x -> isfinite(x) && x >= 0, population) ||
+        all(_isvalid_entry, population) ||
             throw(ArgumentError("population entries must be finite and non-negative"))
 
         T = promote_type(eltype(M), eltype(population))

@@ -22,5 +22,6 @@ end
 
 # A root found by iteration, whose derivative a Newton step supplies.
 ChainRulesCore.@non_differentiable ContACT._without_derivative(::Any...)
+ChainRulesCore.@non_differentiable ContACT._refinement_map(::Any...)
 
 end

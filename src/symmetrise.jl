@@ -24,7 +24,8 @@ and carried to the other representations by the representation isomorphisms, so 
     reinterpret_units(symmetrise(cm), s) ≈ symmetrise(reinterpret_units(cm, s))
 
 for every representation `s`. The law is exact in real arithmetic; in floating point
-the two routes agree to about 15 significant digits, well inside `≈`'s tolerance.
+the two routes agree to about the input's floating-point precision (15 significant
+digits in `Float64`), well inside `≈`'s tolerance.
 
 Reciprocity itself is representation-dependent —
 `M[i,j]·N_j == M[j,i]·N_i` under `MeanContacts`, plain matrix symmetry under
@@ -53,8 +54,8 @@ function _symmetrise_at(M::AbstractMatrix{<:Real}, pop::AbstractVector{<:Real})
         for j in 1:n
             # Total contacts from i→j and j→i, averaged
             total_ij = M[i, j] * pop[j] + M[j, i] * pop[i]
-            if pop[j] == 0
-                total_ij == 0 || throw(ArgumentError(
+            if _iszero_value(pop[j])
+                _iszero_value(total_ij) || throw(ArgumentError(
                     "cannot symmetrise pair ($i, $j): group $j has zero population but nonzero total contacts"))
                 M_sym[i, j] = 0.0
             else
