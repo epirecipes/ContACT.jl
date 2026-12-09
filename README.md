@@ -174,7 +174,7 @@ A `ContactMatrix` bundles:
   commute with coarsening — it repairs the matrix rather than carrying it across
 
 ### Survey-to-matrix construction
-`compute_matrix` (`▷`) normalises the survey's sufficient statistics: the weighted
+`compute_matrix` (`▷`) normalises two survey totals: the weighted
 contact counts `C[i,j]` from participant group `j` into contactee group `i`, and the
 weighted participant mass `W_j` per group, giving `M[i,j] = C[i,j]/W_j`.
 
@@ -189,9 +189,13 @@ the same **matrix** whenever, within each coarse **participant/source** fibre `J
 with `λ_J > 0`, required only on fibres carrying participant mass — on the others,
 `N` is unconstrained. The constant cancels in the derivation, but it must be
 nonzero; on ContACT's nonnegative population domain this means strictly positive.
+The equation covers every fine group in such a fibre, so a fine group with no
+participants must have `N_j = 0`. A positive census count for an unsampled group,
+such as 90+ merged into 65+, breaks agreement.
 
-This condition is sufficient for every survey, and is the condition required for
-agreement for arbitrary contact-count data. A particular survey may agree without
+This condition is sufficient for every survey, provided the coarse partition agrees
+with the map (below). It is expected to be the condition required for agreement for
+arbitrary contact-count data, but that is not proved. A particular survey may agree without
 it — for example, when all fine participant groups in a fibre have the same coarse
 contact profile — but the operations themselves do not guarantee it. A fibre with no
 participant mass contributes zero source columns on both routes, so the matrix values
@@ -213,7 +217,21 @@ pushed-forward population `f_*N`.
 
 When the condition fails, the two routes are generally estimating different quantities
 rather than one of them being incorrect, so they need not agree. This behaviour is
-pinned by the `"▷ then ↓ versus ▷ at the coarse partition"` testset.
+pinned by the `"▷ then ↓ versus ▷ at the coarse partition"` testset, and the
+sufficiency of the condition is proved in `proofs/ContACTProofs/Survey.lean`.
+
+These results assume the coarse partition **agrees with the map**: every record's
+coarse group is the image under `f` of its fine group, and a record is dropped at one
+partition exactly when it is dropped at the other. `PartitionMap` does not check this,
+and three kinds of map the package accepts break it, making the two routes differ even
+with `population=nothing`:
+
+- an interval map whose coarse partition starts above the fine one;
+- a projection that marginalises a factor with missing values;
+- a categorical merge whose coarse levels never appear in the raw data.
+
+These are pinned by the `"▷ then ↓ needs a coarse partition that agrees with the map"`
+testset.
 
 ## Formal Proofs (Lean 4)
 
@@ -229,6 +247,9 @@ The `proofs/` directory contains machine-checked proofs of:
 | Coarsening is additive for `⊕` at a fixed population | `ContactCat.lean` | ✅ |
 | Refinement constructs a finer structure with a morphism back to the input matrix at the prior's aggregated population, which is the input itself when the prior aggregates exactly | `ContactCat.lean` | ✅ |
 | Block lifts with kernels summing to one, the construction `generalize` uses (`⊠` with a `GeneralizedLift`), have a morphism back to their symmetrised base; in `MeanContacts`, coarsening one returns the symmetrised base | `ContactCat.lean` | ✅ |
+| Survey totals (weighted contacts and participant mass) built at a coarse partition that agrees with the partition map (each record's coarse group is the image of its fine group, and the same records are dropped) are the pushforward of those built at the fine one, for any weights | `Survey.lean` | ✅ |
+| On such a coarse partition, `compute_matrix` then `coarsen` equals `compute_matrix` at the coarse partition when the population is the participant mass (`population=nothing`), for any nonnegative weights | `Survey.lean` | ✅ |
+| The same with an external population calibrated within each coarse participant fibre; counterexamples show neither the calibration nor a nonzero calibration constant can be dropped (on one survey, each can give a different matrix) | `Survey.lean` | ✅ |
 | Coarsening functoriality (unweighted count model) | `Coarsening.lean` | ✅ |
 | Coarsening preserves total contacts (unweighted count model) | `Coarsening.lean` | ✅ |
 | **Population-weighted** coarsening composition law (matches `coarsen`); the identity law holds only when no participant group is empty | `Coarsening.lean` | ✅ |
