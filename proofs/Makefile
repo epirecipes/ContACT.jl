@@ -8,7 +8,7 @@ PANDOC_FLAGS = --standalone --toc --mathjax \
 
 MD_FILES = \
     Coarsening.md Symmetrisation.md \
-    Composition.md Stratification.md ContactCat.md
+    Composition.md Stratification.md ContactCat.md Survey.md
 
 all: build mdgen html
 

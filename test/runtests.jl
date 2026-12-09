@@ -746,6 +746,71 @@ end
     @test !isapprox(matrix(via_miscal), matrix(direct_w))
     @test maximum(abs.(matrix(via_miscal) .- matrix(direct_w))) ≈ 18/70 atol=1e-12
     @test matrix(via_miscal) ≈ matrix(direct) atol=1e-12 rtol=1e-12
+
+    # Inside a fibre that carries participant mass, calibration forces N_j = 0 for a
+    # fine group with no participants: that group adds nothing to the coarse contacts
+    # but adds N_j to the coarse population. Group 5 (90+) is empty and merged into the
+    # populated 45+ fibre, so a positive census count there scales that coarse source
+    # column by (N_3 + N_4)/(N_3 + N_4 + N_5).
+    h = PartitionMap(fine_e, coarse, [1, 1, 2, 2, 2])
+    for N5 in (0.0, 600.0)
+        Nh = [1000We[1], 1000We[2], 400We[3], 400We[4], N5]
+        via_h = compute_matrix(survey, fine_e; population=Nh) ↓ h
+        shrink = (Nh[3] + Nh[4]) / (Nh[3] + Nh[4] + N5)
+        @test matrix(via_h)[:, 1] ≈ matrix(direct)[:, 1] atol=1e-12 rtol=1e-12
+        @test matrix(via_h)[:, 2] ≈ shrink .* matrix(direct)[:, 2] atol=1e-12 rtol=1e-12
+    end
+    @test !isapprox(matrix(compute_matrix(survey, fine_e;
+        population=[1000We[1], 1000We[2], 400We[3], 400We[4], 600.0]) ↓ h), matrix(direct))
+end
+
+@testset "▷ then ↓ needs a coarse partition that agrees with the map" begin
+    # The calibration results (proofs/ContACTProofs/Survey.lean) assume each record's
+    # coarse group is the image under the map of its fine group, and that the same
+    # records are dropped at both partitions. PartitionMap does not check this. In each
+    # case below it fails, and the two routes differ even with population=nothing.
+    quiet(f) = @test_logs min_level=Base.CoreLogging.Error f()
+
+    # an interval map whose coarse partition starts above the fine one: ages in [0, 5)
+    # map to the first coarse group but are dropped by the direct coarse build
+    s1 = ContactSurvey(DataFrame(part_id=[1, 2], part_age=[2.0, 30.0]),
+                       DataFrame(part_id=[1, 2], cnt_age=[2.0, 30.0]))
+    fine1 = AgePartition([0, 5, 18]); coarse1 = AgePartition([5, 18])
+    f1 = PartitionMap(fine1, coarse1)
+    @test collect(f1.mapping) == [1, 1, 2]
+    via1 = compute_matrix(s1, fine1) ↓ f1
+    direct1 = quiet(() -> compute_matrix(s1, coarse1))
+    @test matrix(via1) == [1.0 0.0; 0.0 1.0]
+    @test matrix(direct1) == [0.0 0.0; 0.0 1.0]
+    @test population(via1) == [1.0, 1.0] && population(direct1) == [0.0, 1.0]
+
+    # a projection that marginalises a factor with a missing value: the participant
+    # with no recorded sex is dropped at age × sex and kept at age
+    s2 = ContactSurvey(
+        DataFrame(part_id=[1, 2], part_age=[10.0, 30.0],
+                  part_sex=Union{Missing,String}["f", missing]),
+        DataFrame(part_id=[1, 2], cnt_age=[10.0, 30.0],
+                  cnt_sex=Union{Missing,String}["f", "m"]))
+    age = AgePartition([0, 18])
+    agesex = ProductPartition((age, CategoricalPartition(:sex, ["f", "m"])))
+    via2 = quiet(() -> compute_matrix(s2, agesex)) ↓ PartitionMap(agesex, age)
+    direct2 = compute_matrix(s2, age)
+    @test matrix(via2) == [1.0 0.0; 0.0 0.0]
+    @test matrix(direct2) == [1.0 0.0; 0.0 1.0]
+
+    # a categorical merge whose coarse level never appears in the raw data: the direct
+    # coarse build finds no participant or contact in "ab" and drops every record
+    s3 = ContactSurvey(DataFrame(part_id=[1, 2], part_eth=["a", "b"]),
+                       DataFrame(part_id=[1, 2], cnt_eth=["a", "b"]))
+    fine3 = CategoricalPartition(:eth, ["a", "b"];
+        participant_col=:part_eth, contact_col=:cnt_eth)
+    coarse3 = CategoricalPartition(:eth, ["ab"];
+        participant_col=:part_eth, contact_col=:cnt_eth)
+    f3 = PartitionMap(fine3, coarse3, Dict("a" => "ab", "b" => "ab"))
+    via3 = compute_matrix(s3, fine3) ↓ f3
+    direct3 = quiet(() -> compute_matrix(s3, coarse3))
+    @test matrix(via3) == fill(1.0, 1, 1)
+    @test matrix(direct3) == fill(0.0, 1, 1)
 end
 
 @testset "dropped contacts are excluded, not miscounted" begin

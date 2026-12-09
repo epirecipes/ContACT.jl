@@ -11,3 +11,4 @@ import ContACTProofs.Commutativity
 import ContACTProofs.ConstrainedLift
 import ContACTProofs.ContactCat
 import ContACTProofs.Elimination
+import ContACTProofs.Survey

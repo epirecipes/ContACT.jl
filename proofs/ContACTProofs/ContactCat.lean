@@ -627,6 +627,11 @@ theorem weightedCoarsen_generalize {m n : ℕ}
 def ColSupported (A : ContactObj) : Prop :=
   (∀ j, 0 ≤ A.pop j) ∧ ∀ i j, A.pop j = 0 → A.counts i j = 0
 
+/-- Column support of a structure given by its populations and total contacts. -/
+theorem ColSupported_mk_iff {n : ℕ} (N : Fin n → ℝ) (C : Matrix (Fin n) (Fin n) ℝ) :
+    ColSupported (ContactObj.mk n N C) ↔ (∀ j, 0 ≤ N j) ∧ ∀ i j, N j = 0 → C i j = 0 :=
+  Iff.rfl
+
 /-- Two-sided support: nonnegative populations, and an empty group carries no contacts
     in its row or its column. On the structure of a mean-contacts matrix this is exactly
     the domain of Julia's `symmetrise` (`supported_ofMean_iff`). `refine` accepts a
@@ -634,7 +639,9 @@ def ColSupported (A : ContactObj) : Prop :=
 def Supported (A : ContactObj) : Prop :=
   (∀ j, 0 ≤ A.pop j) ∧ ∀ i j, (A.pop i = 0 ∨ A.pop j = 0) → A.counts i j = 0
 
-private lemma fibre_zero {m n : ℕ} (N : Fin m → ℝ) (f : Fin m → Fin n)
+/-- On nonnegative populations, a coarse group with zero population has only empty fine
+    groups in its fibre. -/
+theorem fibre_zero {m n : ℕ} (N : Fin m → ℝ) (f : Fin m → Fin n)
     (hN : ∀ j, 0 ≤ N j) (J : Fin n) (hJ : coarsenPop N f J = 0) :
     ∀ j ∈ Finset.univ.filter (fun j => f j = J), N j = 0 :=
   (Finset.sum_eq_zero_iff_of_nonneg (fun j _ => hN j)).mp (by simpa [coarsenPop] using hJ)

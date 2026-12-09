@@ -1,12 +1,12 @@
 """
 Matrix construction: ContactSurvey → ContactMatrix.
 
-At a fixed partition a survey is summarised by two sufficient statistics: the
+At a fixed partition a survey is summarised by two totals: the
 weighted contact counts `C[i,j]`, from participant group `j` into contactee group
 `i`, and the weighted participant mass `W_j` per group. The matrix is the
 normalisation `M[i,j] = C[i,j]/W_j`.
 
-Both statistics push forward along a partition map, but the matrix is normalised by
+Both totals push forward along a partition map, but the matrix is normalised by
 participant mass while `coarsen` weights by population, so the two only agree under
 the calibration condition documented on `compute_matrix`.
 """
@@ -33,10 +33,19 @@ mass:
 with `λ_J > 0`, required only on fibres carrying participant mass — on the others,
 `N` is unconstrained. The constant cancels in the derivation, but it must be
 nonzero; on ContACT's nonnegative population domain that means strictly positive.
-The condition is per-fibre, so proportionality must hold separately in each one.
+The condition is per-fibre, so proportionality must hold separately in each one. It
+covers every fine group in a fibre with participant mass, so a fine group with no
+participants there must have `N_j = 0`.
 
-This condition is sufficient for every survey and is required for agreement for
-arbitrary contact-count data. A particular survey may agree without it — for example,
+This condition is sufficient for every survey, provided the coarse partition agrees
+with `f`: every record's coarse group is the image under `f` of its fine group, and a
+record is dropped at one partition exactly when it is dropped at the other.
+`PartitionMap` does not check this. An interval map whose coarse partition starts above
+the fine one, a projection that marginalises a factor with missing values, and a
+categorical merge whose coarse levels never appear in the data all break it, and the
+two routes then differ even with `population=nothing`. The condition is expected to be
+required for agreement for arbitrary contact-count data, but that is not proved. A
+particular survey may agree without it — for example,
 when all fine participant groups in a fibre have the same coarse contact profile —
 but the operations do not guarantee that. A fibre with no participant mass
 contributes zero source columns on both routes, so the matrix values agree there for
