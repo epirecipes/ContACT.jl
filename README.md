@@ -233,6 +233,26 @@ with `population=nothing`:
 These are pinned by the `"▷ then ↓ needs a coarse partition that agrees with the map"`
 testset.
 
+There are two ways to get a coarse partition that agrees:
+
+- `mapped_partition(f)` derives it from the fine one: each record is assigned with the
+  fine partition and its group is then sent along `f`. It agrees by construction, and
+  keeps exactly the records the fine partition keeps. For the categorical merge above it
+  assigns `"a"` and `"b"` to `ab`. For the age × sex projection it drops participants
+  with a missing sex, as the fine build does. If those participants should count, give
+  sex an explicit unknown level before building the fine matrix.
+- `agrees_on(survey, f)` checks an independently built coarse partition on a survey
+  and returns a `Bool`. `validate_assignment(survey, f)` throws an error naming the
+  first participant or contact row that disagrees. Both check the survey as it is
+  now.
+
+Building a mapped partition in two steps gives a partition `==` to building it in one.
+A mapped partition is never `==` to an ordinary partition, even one with the same
+groups, so a matrix built at `mapped_partition(f)` is not at `f.codomain`'s partition.
+To coarsen a matrix built at the fine partition onto it, and so compare or `⊕` the two
+routes' results, use `mapped_partition_map(f)`, which is `f` aimed at the mapped
+partition.
+
 ## Formal Proofs (Lean 4)
 
 The `proofs/` directory contains machine-checked proofs of:
@@ -250,6 +270,8 @@ The `proofs/` directory contains machine-checked proofs of:
 | Survey totals (weighted contacts and participant mass) built at a coarse partition that agrees with the partition map (each record's coarse group is the image of its fine group, and the same records are dropped) are the pushforward of those built at the fine one, for any weights | `Survey.lean` | ✅ |
 | On such a coarse partition, `compute_matrix` then `coarsen` equals `compute_matrix` at the coarse partition when the population is the participant mass (`population=nothing`), for any nonnegative weights | `Survey.lean` | ✅ |
 | The same with an external population calibrated within each coarse participant fibre; counterexamples show neither the calibration nor a nonzero calibration constant can be dropped (on one survey, each can give a different matrix) | `Survey.lean` | ✅ |
+| Building survey totals (not the matrix) is a functor from the record assignments of a fixed survey, with fixed weights, to contact structures: the totals at the fine assignment mapped along `g ∘ f` are the fine totals pushed forward along `f`, then `g` | `Survey.lean` | ✅ |
+| The agreement `agrees_on` checks (every participant, and the contacts of participants with a group) suffices for both results above | `Survey.lean` | ✅ |
 | Coarsening functoriality (unweighted count model) | `Coarsening.lean` | ✅ |
 | Coarsening preserves total contacts (unweighted count model) | `Coarsening.lean` | ✅ |
 | **Population-weighted** coarsening composition law (matches `coarsen`); the identity law holds only when no participant group is empty | `Coarsening.lean` | ✅ |
@@ -370,6 +392,9 @@ population, next to the entries being differentiated. Use
 `Enzyme.set_runtime_activity(Enzyme.Reverse)` (or `Enzyme.Forward`) as the mode, for
 example `AutoEnzyme(mode=Enzyme.set_runtime_activity(Enzyme.Reverse))` with
 DifferentiationInterface. The other rows need no setting.
+
+Coarsening (`↓`) can be differentiated with Mooncake and Enzyme only: it allocates
+`Float64` arrays, which ForwardDiff and ReverseDiff cannot write their number types into.
 
 R₀ and the type-reproduction number are spectral radii of a next-generation matrix `K`, not of the contact matrix. The spectral radius `ρ` of the contact matrix in the operator table is proportional to R₀, with `R₀ = transmissibility / recovery_rate · ρ`.
 

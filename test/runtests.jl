@@ -18,6 +18,13 @@ import ContACT: ⊕, ⊗, ↓, ↑, ⤊, ⊠, ▷, ↔, ρ, ×
 # Test data: synthetic survey
 # ---------------------------------------------------------------------------
 
+# A partition type defined outside ContACT, for the equality and hash fallbacks.
+struct ExternalPartition <: AbstractPartition{:age}
+    labels::Vector{String}
+end
+ContACT.assign_participant_group(::ExternalPartition, row) = 1
+ContACT.assign_contact_group(::ExternalPartition, row) = 1
+
 function make_test_survey()
     # 10 participants, ages 5–70
     participants = DataFrame(
@@ -811,6 +818,210 @@ end
     direct3 = quiet(() -> compute_matrix(s3, coarse3))
     @test matrix(via3) == fill(1.0, 1, 1)
     @test matrix(direct3) == fill(0.0, 1, 1)
+end
+
+@testset "mapped partitions and assignment checks" begin
+    quiet(f) = @test_logs min_level=Base.CoreLogging.Error f()
+
+    # The three maps from the previous testset. In each, agrees_on and
+    # validate_assignment reject the independently built coarse partition, and the
+    # partition derived with mapped_partition gives the same matrix as ▷ then ↓.
+    s1 = ContactSurvey(DataFrame(part_id=[1, 2], part_age=[2.0, 30.0]),
+                       DataFrame(part_id=[1, 2], cnt_age=[2.0, 30.0]))
+    f1 = PartitionMap(AgePartition([0, 5, 18]), AgePartition([5, 18]))
+
+    s2 = ContactSurvey(
+        DataFrame(part_id=[1, 2], part_age=[10.0, 30.0],
+                  part_sex=Union{Missing,String}["f", missing]),
+        DataFrame(part_id=[1, 2], cnt_age=[10.0, 30.0],
+                  cnt_sex=Union{Missing,String}["f", "m"]))
+    age = AgePartition([0, 18])
+    f2 = PartitionMap(ProductPartition((age, CategoricalPartition(:sex, ["f", "m"]))), age)
+
+    s3 = ContactSurvey(DataFrame(part_id=[1, 2], part_eth=["a", "b"]),
+                       DataFrame(part_id=[1, 2], cnt_eth=["a", "b"]))
+    eth(levels) = CategoricalPartition(:eth, levels;
+        participant_col=:part_eth, contact_col=:cnt_eth)
+    f3 = PartitionMap(eth(["a", "b"]), eth(["ab"]), Dict("a" => "ab", "b" => "ab"))
+
+    for (s, f, expected) in ((s1, f1, [1.0 0.0; 0.0 1.0]),
+                             (s2, f2, [1.0 0.0; 0.0 0.0]),
+                             (s3, f3, fill(1.0, 1, 1)))
+        @test !agrees_on(s, f)
+        @test_throws ArgumentError validate_assignment(s, f)
+
+        m = mapped_partition(f)
+        @test group_labels(m) == group_labels(f.codomain)
+        @test dimension(m) == dimension(f.codomain)
+        via = quiet(() -> compute_matrix(s, f.domain)) ↓ f
+        direct = quiet(() -> compute_matrix(s, m))
+        @test matrix(direct) ≈ expected atol=1e-12 rtol=1e-12
+        @test matrix(via) ≈ matrix(direct) atol=1e-12 rtol=1e-12
+        @test population(via) == population(direct)   # unit weights: integer sums
+
+        # the same map, aimed at the derived partition, passes both checks
+        g = PartitionMap(f.domain, m, collect(f.mapping))
+        @test agrees_on(s, g)
+        @test validate_assignment(s, g) === true
+    end
+
+    # The error names the first disagreeing record.
+    err = try validate_assignment(s1, f1); nothing catch e; e end
+    @test err isa ArgumentError
+    @test occursin("participant row 1", err.msg)
+    @test occursin("expected group 1 ([5,18)) from fine group 1 ([0,5))", err.msg)
+    @test occursin("assigns no group", err.msg)
+
+    # A contact is reported when every participant agrees ...
+    s4 = ContactSurvey(DataFrame(part_id=[1], part_age=[30.0]),
+                       DataFrame(part_id=[1, 1], cnt_age=[30.0, 2.0]))
+    err4 = try validate_assignment(s4, f1); nothing catch e; e end
+    @test occursin("contact row 2", err4.msg)
+    # ... but not when its participant has no group, since ▷ drops it on both routes
+    s5 = ContactSurvey(DataFrame(part_id=[1, 2], part_age=[30.0, missing]),
+                       DataFrame(part_id=[1, 2], cnt_age=[30.0, 2.0]))
+    @test agrees_on(s5, f1)
+
+    # A pair that agrees: the calibration testset's partitions.
+    survey = make_test_survey()
+    fine = AgePartition([0, 18, 45, 65]); coarse = AgePartition([0, 45])
+    @test agrees_on(survey, PartitionMap(fine, coarse, [1, 1, 2, 2]))
+    @test validate_assignment(survey, PartitionMap(fine, coarse, [1, 1, 2, 2])) === true
+
+    # Flattening: two steps and one step give equal partitions with equal hashes,
+    # whether the second map starts from the derived partition or from its layout.
+    a, b, c = eth(["a", "b", "c"]), eth(["ab", "c"]), eth(["abc"])
+    f = PartitionMap(a, b, [1, 1, 2])
+    g = PartitionMap(b, c, [1, 1])
+    m = mapped_partition(f)
+    one_step = mapped_partition(g ∘ f)
+    from_layout = mapped_partition(m, g)
+    from_derived = mapped_partition(PartitionMap(m, c, [1, 1]))
+    @test from_layout == one_step
+    @test from_derived == one_step
+    @test hash(from_layout) == hash(one_step) == hash(from_derived)
+    @test length(Set([one_step, from_layout, from_derived])) == 1
+    @test from_layout.base === a && from_layout.index == [1, 1, 1]
+    @test partition_map(from_layout).domain === a
+    @test collect(partition_map(from_layout).mapping) == [1, 1, 1]
+    @test_throws ArgumentError mapped_partition(m, PartitionMap(a, c, [1, 1, 1]))
+
+    # A derived partition is never == to an ordinary one, ...
+    @test m != b && b != m
+    # ... and derived partitions compare the columns their fine partition reads,
+    # though the fine partitions themselves compare equal without them.
+    a_other = CategoricalPartition(:eth, ["a", "b", "c"];
+        participant_col=:part_eth2, contact_col=:cnt_eth)
+    @test a_other == a
+    @test !same_assignment(a_other, a)
+    @test mapped_partition(PartitionMap(a_other, b, [1, 1, 2])) != m
+
+    # labels: replaced on request, compared by ==, checked for length
+    relabelled = mapped_partition(f1; labels=["[0,18)", "18+"])
+    @test group_labels(relabelled) == ["[0,18)", "18+"]
+    @test relabelled != mapped_partition(f1)
+    @test_throws ArgumentError mapped_partition(f1; labels=["only one"])
+
+    # hash agrees with == on ordinary partitions too, including across limit types
+    # and signed zeros
+    @test AgePartition([0, 5]) == IntervalPartition{:age,Int}([0, 5])
+    @test hash(AgePartition([0, 5])) == hash(IntervalPartition{:age,Int}([0, 5]))
+    @test hash(AgePartition([-0.0, 5.0])) == hash(AgePartition([0.0, 5.0]))
+    @test length(Set([AgePartition([0, 5]), AgePartition([0.0, 5.0]),
+                      IntervalPartition{:age,Int}([0, 5])])) == 1
+
+    # Signed zero, intervals: the constructor turns -0.0 into 0.0 and so does the record
+    # lookup, so ==, hash, same_assignment and the assignment itself agree, and
+    # [-0.0, 0.0] is rejected as a repeated limit.
+    @test age_limits(AgePartition([-0.0, 5.0])) == [0.0, 5.0]
+    @test ContACT.assign_group(AgePartition([-0.0, 5.0]), -0.0) == 1
+    @test_throws ArgumentError AgePartition([-0.0, 0.0, 5.0])
+    # Signed zero, categories: levels keep isequal semantics, as the lookup does, so
+    # -0.0 and 0.0 are distinct levels and partitions differing in them are !=.
+    zp = CategoricalPartition(:x, [0.0, 1.0]; labels=["zero", "one"])
+    zm = CategoricalPartition(:x, [-0.0, 1.0]; labels=["zero", "one"])
+    @test zp != zm && !same_assignment(zp, zm) && length(Set([zp, zm])) == 2
+    @test ContACT.assign_group(zm, -0.0) == 1 && ContACT.assign_group(zp, -0.0) === nothing
+    @test n_groups(CategoricalPartition(:x, [-0.0, 0.0])) == 2
+
+    # Exactly equal limits of different numeric types hash alike.
+    qa = IntervalPartition{:age,Rational{Int}}([0, 1//3]; labels=["a", "b"])
+    qb = IntervalPartition{:age,Rational{BigInt}}([0, big(1)//3]; labels=["a", "b"])
+    @test qa == qb && hash(qa) == hash(qb) && length(Set([qa, qb])) == 1
+
+    # A partition type defined outside ContACT is equal to itself and hashes, and so is
+    # a mapped partition built on it.
+    ext = ExternalPartition(["all"])
+    @test ext == ext && hash(ext) == hash(ext) && ext != AgePartition([0])
+    m_ext = mapped_partition(PartitionMap(ext, AgePartition([0]), [1]))
+    @test m_ext == m_ext && length(Set([m_ext, m_ext])) == 1
+
+
+    # A record that cannot be assigned makes agrees_on throw, as compute_matrix does,
+    # even when its participant has no group and so it would not be compared.
+    s_bad = ContactSurvey(DataFrame(part_id=[1, 2], part_age=[30.0, missing]),
+                          DataFrame(part_id=[1, 2], cnt_age=Any[30.0, "unknown"]))
+    f_id = PartitionMap(AgePartition([0, 18]), AgePartition([0, 18]), [1, 2])
+    @test_throws MethodError compute_matrix(s_bad, f_id.domain)
+    @test_throws MethodError agrees_on(s_bad, f_id)
+    @test_throws MethodError validate_assignment(s_bad, f_id)
+
+    # The constructor checks what mapped_partition guarantees.
+    @test_throws ArgumentError MappedPartition(PartitionMap(a, b, [1, 1, 2]), ["only one"])
+    @test_throws ArgumentError MappedPartition(PartitionMap(m, c, [1, 1]), ["abc"])
+    @test_throws ArgumentError MappedPartition(PartitionMap(a, m, [1, 1, 2]), ["ab", "c"])
+    bad_range = ContACT.PartitionMap{:eth,:eth,typeof(a),typeof(b)}(a, b, FinFunction([1, 1, 3], 3))
+    @test_throws ArgumentError MappedPartition(bad_range, ["ab", "c"])
+    bad_length = ContACT.PartitionMap{:eth,:eth,typeof(a),typeof(b)}(a, b, FinFunction([1, 1], 2))
+    @test_throws ArgumentError MappedPartition(bad_length, ["ab", "c"])
+
+    # mapped_partition_map aims f at the mapped partition, so the two routes give
+    # matrices at the same partition that can be combined with ⊕; aiming the next map
+    # at a mapped partition continues the chain.
+    h1 = mapped_partition_map(f1)
+    @test h1.codomain == mapped_partition(f1)
+    via_h = compute_matrix(s1, f1.domain) ↓ h1
+    direct_h = quiet(() -> compute_matrix(s1, h1.codomain))
+    @test via_h.partition == direct_h.partition
+    @test matrix(via_h ⊕ direct_h) ≈ 2 .* matrix(direct_h) atol=1e-12 rtol=1e-12
+    @test_throws ArgumentError compute_matrix(s1, f1.domain) ↓ f1 ⊕ direct_h
+    hb = mapped_partition_map(f)
+    hc = mapped_partition_map(PartitionMap(hb.codomain, c, [1, 1]))
+    survey_abc = ContactSurvey(
+        DataFrame(part_id=[1, 2, 3], part_eth=["a", "b", "c"]),
+        DataFrame(part_id=[1, 2, 3, 3], cnt_eth=["c", "a", "b", "c"]))
+    step = (compute_matrix(survey_abc, a) ↓ hb) ↓ hc
+    @test step.partition == mapped_partition(g ∘ f)
+    @test matrix(step) ≈ matrix(compute_matrix(survey_abc, mapped_partition(g ∘ f))) atol=1e-12 rtol=1e-12
+end
+
+@testset "mapped partition agrees with ▷ then ↓ on a degenerate weighted survey" begin
+    # A non-contiguous map [1, 2, 1, 2] with an empty third coarse group; a fine group
+    # with a zero-weight participant, one with participants but no contacts reported
+    # into it, one with contacts reported into it but no participants; missing groups on
+    # both sides; weights from 1e-6 to 1e9.
+    quiet(f) = @test_logs min_level=Base.CoreLogging.Error f()
+    eth(levels) = CategoricalPartition(:eth, levels;
+        participant_col=:part_eth, contact_col=:cnt_eth)
+    fine = eth(["a", "b", "c", "d"])
+    f = PartitionMap(fine, eth(["X", "Y", "Z"]), [1, 2, 1, 2])
+    parts = DataFrame(part_id=1:6,
+        part_eth=Union{Missing,String}["a", "a", "c", "d", missing, "c"],
+        w=[1e9, 1e-6, 3.0, 0.0, 5.0, 2.5])
+    cnts = DataFrame(part_id=[1, 1, 2, 3, 3, 4, 5, 6, 6, 1],
+        cnt_eth=Union{Missing,String}["b", "a", "b", "a", "d", "a", "a", missing, "b", "a"])
+    s = ContactSurvey(parts, cnts)
+    h = mapped_partition_map(f)
+    for wt in (nothing, :w)
+        via = quiet(() -> compute_matrix(s, fine; weights=wt)) ↓ h
+        direct = quiet(() -> compute_matrix(s, h.codomain; weights=wt))
+        @test via.partition == direct.partition
+        scale = maximum(abs.(matrix(direct)))
+        @test scale > 0
+        @test maximum(abs.(matrix(via) .- matrix(direct))) <= 1e-12 * scale
+        @test population(via) ≈ population(direct) rtol=1e-12
+        @test all(iszero, matrix(direct)[:, 3])   # the empty coarse group
+    end
 end
 
 @testset "dropped contacts are excluded, not miscounted" begin
@@ -2252,6 +2463,36 @@ end
 # function below is recorded at `x_record` and run at `x_run`, and the gradient must be
 # the one at `x_run`. DifferentiationInterface records and runs at the same point, so the
 # testset above cannot detect a gradient left over from recording.
+# coarsen allocates Float64 arrays, so ForwardDiff and ReverseDiff cannot differentiate
+# through it; the backends that can are tested here. The codomain is a MappedPartition,
+# which a coarsened matrix stores: Enzyme needs every field it carries to have a
+# concrete type.
+@testset "coarsening onto a mapped partition on the AD backends that support coarsen" begin
+    eth(levels) = CategoricalPartition(:eth, levels;
+        participant_col=:part_eth, contact_col=:cnt_eth)
+    fine = eth(["a", "b", "c", "d"])
+    f = PartitionMap(fine, eth(["X", "Y", "Z"]), [1, 2, 1, 2])
+    E = zeros(4, 4); E[1, 2] = 1.0; E[3, 4] = 0.5
+    data(h) = (M=[2.0 1.0 0.5 0.2; 1.0 3.0 1.0 0.4; 0.5 1.0 1.5 0.3; 0.2 0.4 0.3 1.0],
+               E=E, N=[100.0, 250.0, 80.0, 40.0], h=h, W=[1.0 2.0 3.0; 4.0 5.0 6.0; 7.0 8.0 9.0])
+    function F(b, d)
+        cm = ContactMatrix(d.M .+ b[1] .* d.E, fine, d.N)
+        sum(matrix(cm ↓ d.h) .* d.W)
+    end
+    mapped, plain = data(mapped_partition_map(f)), data(f)
+    dF = (F([0.3 + 1e-6], mapped) - F([0.3 - 1e-6], mapped)) / 2e-6
+    backends = [
+        "Mooncake" => DI.AutoMooncake(),
+        "Enzyme, reverse mode" => DI.AutoEnzyme(mode=Enzyme.Reverse),
+        "Enzyme, forward mode" => DI.AutoEnzyme(mode=Enzyme.Forward),
+    ]
+    @testset "$name" for (name, backend) in backends
+        g_mapped = DI.gradient(F, backend, [0.3], DI.Constant(mapped))
+        @test g_mapped ≈ [dF] rtol = 1e-6
+        @test g_mapped ≈ DI.gradient(F, backend, [0.3], DI.Constant(plain)) rtol = 1e-12
+    end
+end
+
 @testset "a compiled ReverseDiff tape gives the gradient at the point it is run at" begin
     SR = ContACT._spectral_radius
     X = [2.0 1.0 0.5; 0.3 3.0 1.0; 0.7 0.2 1.5]

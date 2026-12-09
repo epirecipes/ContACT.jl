@@ -160,7 +160,7 @@ function ContactSurveyACSet(survey::ContactSurvey, partition::AbstractPartition;
     end
 
     # Add contacts with group assignments and reporter links
-    part_id_to_idx = Dict(id => i for (i, id) in enumerate(survey.participants.part_id))
+    part_id_to_idx = _participant_index(survey)
     n_contacts = nrow(survey.contacts)
     add_parts!(acs, :C, n_contacts)
     for k in 1:n_contacts

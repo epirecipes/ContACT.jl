@@ -126,7 +126,7 @@ function compute_source_stratified_matrix(
 
     contact_counts = zeros(Float64, n_target, n_source)
     participant_weights = zeros(Float64, n_source)
-    part_id_to_idx = Dict(id => i for (i, id) in enumerate(survey.participants.part_id))
+    part_id_to_idx = _participant_index(survey)
     dropped_missing_contact_group = 0
     dropped_unknown_participant = 0
     dropped_missing_participant_group = 0

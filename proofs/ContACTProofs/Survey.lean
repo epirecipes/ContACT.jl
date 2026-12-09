@@ -59,6 +59,22 @@ forms take the agreement as named hypotheses.
    and so does `λ_J = 0`, which satisfies the proportionality equation verbatim
    (`computeMatrix_coarsen_zero_lambda`). These are single counterexamples: they do not
    show that calibration is necessary for every survey.
+6. **Composition.** Mapping each record's group in two steps or one gives the same
+   totals (`surveyObj_map_map`, which is `Option.map_map` lifted to the totals); this is
+   why `mapped_partition` may store one composite map. More generally, building survey
+   totals is a functor from the assignments of a fixed survey, with fixed weights, to
+   contact structures (`surveyFunctor`, induced by the natural transformation
+   `surveyNat`, whose naturality is `surveyObj_map`). The functor lands on the totals
+   `(W, C)`, not on the matrix, since `computeMatrix` divides by `W`. As with
+   `symFunctor`, that it keeps every map is true of any functor built this way, so it
+   is not evidence about the construction. `surveyObj_map_comp` is the composite law on
+   objects, a corollary.
+7. **What Julia checks.** `agrees_on` and `validate_assignment` compare every
+   participant, and only those contacts whose participant has a group. A contact whose
+   participant has none adds nothing to the totals (`surveyCounts_congr_contacts`), so
+   that check suffices (`computeMatrix_coarsen_of_agree`,
+   `computeMatrix_coarsen_calibrated_of_agree`). A coarse partition built with
+   `mapped_partition` satisfies it by construction.
 
 The results are about the matrix. The attached population of `↓` is `f_*N`, so the full
 objects agree only when the direct build is given `f_*N` as its population.
@@ -72,6 +88,8 @@ objects agree only when the direct build is given `f_*N` as its population.
 | 3 | `build((f×f)_*C, f_*W) = weightedCoarsen(build(C, W), W, f)` on column-supported totals; hence `▷` then `↓` equals `▷` at a coarse partition that agrees with `f` when the population is `W` | ✅ |
 | 4 | The same with an external population calibrated per coarse fibre (`N_j = λ_J·W_j`, `λ_J ≠ 0` on fibres with participant mass) | ✅ |
 | 5 | Neither the calibration nor `λ_J ≠ 0` can be dropped (counterexamples on one survey) | ✅ |
+| 6 | Building survey totals is a functor from the assignments of a fixed survey, with fixed weights, to contact structures; mapping in two steps or one gives the same totals | ✅ |
+| 7 | The contact condition is needed only for contacts whose participant has a group, which is what Julia's `agrees_on` checks | ✅ |
 
 -/
 
@@ -308,6 +326,134 @@ theorem computeMatrix_coarsen_calibrated_of_assign {P K : Type*} [Fintype P] [Fi
   obtain rfl : pc = fun q => (p q).map f := funext hp
   obtain rfl : cc = fun k => (c k).map f := funext hc
   exact computeMatrix_coarsen_calibrated p c r w N f hw hcal
+
+-- ═══════════════════════════════════════════════════════════════════════════
+-- Composition and the checked hypothesis
+-- ═══════════════════════════════════════════════════════════════════════════
+
+/-- Mapping each record's group along `f` and then `g` builds the same totals as mapping
+    it along `g ∘ f`. This is `Option.map_map` lifted to the totals, and it is what
+    `mapped_partition` relies on when it stores one composite map in place of two. -/
+theorem surveyObj_map_map {P K : Type*} [Fintype P] [Fintype K] {m n l : ℕ}
+    (p : P → Option (Fin m)) (c : K → Option (Fin m)) (r : K → P) (w : P → ℝ)
+    (f : Fin m → Fin n) (g : Fin n → Fin l) :
+    surveyObj l (fun q => ((p q).map f).map g) (fun k => ((c k).map f).map g) r w =
+      surveyObj l (fun q => (p q).map (g ∘ f)) (fun k => (c k).map (g ∘ f)) r w := by
+  simp only [Option.map_map]
+
+/-- The totals built at the assignment mapped along `g ∘ f` are the fine totals pushed
+    forward along `f` and then along `g`. A corollary of `surveyObj_map` and
+    `ContactObj.push_comp`; `surveyFunctor` packages the same fact. -/
+theorem surveyObj_map_comp {P K : Type*} [Fintype P] [Fintype K] {m n l : ℕ}
+    (p : P → Option (Fin m)) (c : K → Option (Fin m)) (r : K → P) (w : P → ℝ)
+    (f : Fin m → Fin n) (g : Fin n → Fin l) :
+    surveyObj l (fun q => (p q).map (g ∘ f)) (fun k => (c k).map (g ∘ f)) r w =
+      ((surveyObj m p c r w).push f).push g := by
+  rw [surveyObj_map, ContactObj.push_comp]
+  rfl
+
+/-- A contact whose participant has no group adds nothing to the weighted contacts, so
+    its own group does not matter. -/
+theorem surveyCounts_congr_contacts {P K : Type*} [Fintype K] {n : ℕ}
+    (p : P → Option (Fin n)) (c c' : K → Option (Fin n)) (r : K → P) (w : P → ℝ)
+    (h : ∀ k, p (r k) ≠ none → c k = c' k) :
+    surveyCounts p c r w = surveyCounts p c' r w := by
+  funext i j
+  refine Finset.sum_congr rfl fun k _ => ?_
+  by_cases hk : p (r k) = none
+  · simp [hk]
+  · rw [h k hk]
+
+/-- The matrix, likewise, does not depend on the group of a contact whose participant
+    has no group. -/
+theorem computeMatrix_congr_contacts {P K : Type*} [Fintype P] [Fintype K] {n : ℕ}
+    (p : P → Option (Fin n)) (c c' : K → Option (Fin n)) (r : K → P) (w : P → ℝ)
+    (h : ∀ k, p (r k) ≠ none → c k = c' k) :
+    computeMatrix p c r w = computeMatrix p c' r w := by
+  unfold computeMatrix
+  rw [surveyCounts_congr_contacts p c c' r w h]
+
+/-- **The hypothesis `agrees_on` checks.** `computeMatrix_coarsen_of_assign`, with the
+    contact condition required only for contacts whose participant has a group, which
+    are the only contacts `agrees_on` checks. -/
+theorem computeMatrix_coarsen_of_agree {P K : Type*} [Fintype P] [Fintype K] {m n : ℕ}
+    (p : P → Option (Fin m)) (c : K → Option (Fin m)) (r : K → P) (w : P → ℝ)
+    (pc : P → Option (Fin n)) (cc : K → Option (Fin n)) (f : Fin m → Fin n)
+    (hp : ∀ q, pc q = (p q).map f)
+    (hc : ∀ k, p (r k) ≠ none → cc k = (c k).map f) (hw : ∀ q, 0 ≤ w q) :
+    computeMatrix pc cc r w = weightedCoarsen (computeMatrix p c r w) (surveyMass p w) f := by
+  obtain rfl : pc = fun q => (p q).map f := funext hp
+  rw [computeMatrix_congr_contacts _ cc (fun k => (c k).map f) r w
+    fun k hk => hc k fun h => hk (by simp [h])]
+  exact computeMatrix_coarsen p c r w f hw
+
+/-- `computeMatrix_coarsen_calibrated` under the hypothesis `agrees_on` checks. -/
+theorem computeMatrix_coarsen_calibrated_of_agree {P K : Type*} [Fintype P] [Fintype K]
+    {m n : ℕ} (p : P → Option (Fin m)) (c : K → Option (Fin m)) (r : K → P) (w : P → ℝ)
+    (pc : P → Option (Fin n)) (cc : K → Option (Fin n)) (N : Fin m → ℝ)
+    (f : Fin m → Fin n) (hp : ∀ q, pc q = (p q).map f)
+    (hc : ∀ k, p (r k) ≠ none → cc k = (c k).map f) (hw : ∀ q, 0 ≤ w q)
+    (hcal : ∀ J, coarsenPop (surveyMass p w) f J ≠ 0 →
+      ∃ l : ℝ, l ≠ 0 ∧ ∀ j, f j = J → N j = l * surveyMass p w j) :
+    weightedCoarsen (computeMatrix p c r w) N f = computeMatrix pc cc r w := by
+  obtain rfl : pc = fun q => (p q).map f := funext hp
+  rw [computeMatrix_congr_contacts _ cc (fun k => (c k).map f) r w
+    fun k hk => hc k fun h => hk (by simp [h])]
+  exact computeMatrix_coarsen_calibrated p c r w N f hw hcal
+
+-- ═══════════════════════════════════════════════════════════════════════════
+-- Building survey totals as a functor
+-- ═══════════════════════════════════════════════════════════════════════════
+
+/-- **The assignments of a fixed survey**, as a functor on the index category. It sends
+    `Fin n` to the pairs of a participant assignment and a contact assignment into
+    `Fin n`, and a map `f` to mapping every record's group along `f`. Its functor laws
+    are `Option.map_id` and `Option.map_map`. -/
+def assignFunctor (P K : Type) : FinIdx ⥤ Type where
+  obj A := (P → Option (Fin A.n)) × (K → Option (Fin A.n))
+  map f := TypeCat.ofHom fun x => (fun q => (x.1 q).map f, fun k => (x.2 k).map f)
+  map_id A := by
+    refine ConcreteCategory.hom_ext _ _ fun x => ?_
+    show (fun q => (x.1 q).map id, fun k => (x.2 k).map id) = x
+    simp
+  map_comp {A B C} f g := by
+    refine ConcreteCategory.hom_ext _ _ fun x => ?_
+    show (fun q => (x.1 q).map (g ∘ f), fun k => (x.2 k).map (g ∘ f)) =
+      (fun q => ((x.1 q).map f).map g, fun k => ((x.2 k).map f).map g)
+    simp [Option.map_map]
+
+/-- **Building survey totals is a natural transformation** from the assignments to the
+    total-contact pushforward functor, for fixed reporters `r` and weights `w`. Its
+    naturality is `surveyMass_map` and `surveyCounts_map`. -/
+noncomputable def surveyNat (P K : Type) [Fintype P] [Fintype K] (r : K → P) (w : P → ℝ) :
+    assignFunctor P K ⟶ pushforward where
+  app A := TypeCat.ofHom fun x => (surveyMass x.1 w, surveyCounts x.1 x.2 r w)
+  naturality A B f := by
+    refine ConcreteCategory.hom_ext _ _ fun x => ?_
+    show (surveyMass (fun q => (x.1 q).map f) w,
+        surveyCounts (fun q => (x.1 q).map f) (fun k => (x.2 k).map f) r w) =
+      (coarsenPop (surveyMass x.1 w) f, coarsenTotal (surveyCounts x.1 x.2 r w) f)
+    exact Prod.ext (surveyMass_map x.1 w f) (surveyCounts_map x.1 x.2 r w f)
+
+/-- **Building survey totals is a functor** from assignments of a fixed survey, with
+    fixed weights, to contact structures: the functor Mathlib's construction induces from
+    `surveyNat` (`CategoryOfElements.map`). It lands on the totals `(W, C)`, not on the
+    matrix: `computeMatrix` divides by `W`, and that step is not functorial. -/
+noncomputable def surveyFunctor (P K : Type) [Fintype P] [Fintype K] (r : K → P)
+    (w : P → ℝ) : (assignFunctor P K).Elements ⥤ ContactObj :=
+  CategoryOfElements.map (surveyNat P K r w)
+
+/-- On objects, `surveyFunctor` is `surveyObj`. -/
+theorem surveyFunctor_obj {P K : Type} [Fintype P] [Fintype K] (r : K → P) (w : P → ℝ)
+    (n : ℕ) (p : P → Option (Fin n)) (c : K → Option (Fin n)) :
+    (surveyFunctor P K r w).obj ⟨⟨n⟩, (p, c)⟩ = surveyObj n p c r w :=
+  rfl
+
+/-- On morphisms, `surveyFunctor` keeps the map. -/
+theorem surveyFunctor_map_val {P K : Type} [Fintype P] [Fintype K] (r : K → P)
+    (w : P → ℝ) {X Y : (assignFunctor P K).Elements} (φ : X ⟶ Y) :
+    ((surveyFunctor P K r w).map φ).val = φ.val :=
+  rfl
 
 -- ═══════════════════════════════════════════════════════════════════════════
 -- 5. Counterexamples

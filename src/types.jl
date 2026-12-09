@@ -71,7 +71,7 @@ function IntervalPartition{D,T}(limits::AbstractVector{<:Real};
                                 participant_col::Symbol=_default_participant_col(D),
                                 contact_col::Symbol=_default_contact_col(D),
                                 labels::Vector{String}=String[]) where {D,T<:Real}
-    raw_limits = collect(T, limits)
+    raw_limits = collect(T, limits) .+ zero(T)    # -0.0 becomes 0.0
     sorted = sort(raw_limits)
     length(sorted) > 0 || throw(ArgumentError("partition limits must be non-empty"))
     all(isfinite, sorted) || throw(ArgumentError("partition limits must be finite"))
@@ -213,7 +213,7 @@ end
 
 function assign_group(p::IntervalPartition, value)
     value === missing && return nothing
-    x = Float64(value)
+    x = Float64(value) + 0.0    # -0.0 becomes 0.0, as the limits do
     isfinite(x) || return nothing
     grp = searchsortedlast(p.limits, x)
     grp == 0 && return nothing
@@ -274,15 +274,58 @@ same_partition(a::IntervalPartition{D}, b::IntervalPartition{D}) where {D} =
     a.limits == b.limits && a.labels == b.labels
 
 same_partition(a::CategoricalPartition{D}, b::CategoricalPartition{D}) where {D} =
-    a.levels == b.levels && a.labels == b.labels
+    isequal(a.levels, b.levels) && a.labels == b.labels
 
 same_partition(a::ProductPartition{D}, b::ProductPartition{D}) where {D} =
     length(a.factors) == length(b.factors) &&
     all(same_partition(x, y) for (x, y) in zip(a.factors, b.factors))
 
-same_partition(::AbstractPartition, ::AbstractPartition) = false
+# Any other pair, including a partition type defined outside ContACT: equal only if
+# identical, so that every partition is equal to itself.
+same_partition(a::AbstractPartition, b::AbstractPartition) = a === b
 
 Base.:(==)(a::AbstractPartition, b::AbstractPartition) = same_partition(a, b)
+
+# The fields `same_partition` compares, as a tuple. `hash` is computed from it so that
+# partitions that compare `==` hash equally. Numbers that compare `isequal` hash alike
+# whatever their type, so `[0, 5]`, `[0.0, 5.0]` and `[0//1, 5//1]` hash alike. The
+# interval constructor has already turned `-0.0` into `0.0`, where `==` and `isequal`
+# differ. Categorical levels are compared with `isequal`, as the lookup does.
+_partition_key(p::IntervalPartition{D}) where {D} = (:interval, D, p.limits, p.labels)
+_partition_key(p::CategoricalPartition{D}) where {D} = (:categorical, D, p.levels, p.labels)
+_partition_key(p::ProductPartition) = (:product, map(_partition_key, p.factors)...)
+# A partition type defined outside ContACT hashes by its type alone. That is consistent
+# with any equality it defines between partitions of one type, at the cost of collisions.
+_partition_key(p::AbstractPartition) = (:other, typeof(p))
+
+Base.hash(p::AbstractPartition, h::UInt) = hash(_partition_key(p), hash(:AbstractPartition, h))
+
+"""
+    same_assignment(a, b)
+
+Whether two partitions assign every participant and contact record to the same group.
+Unlike `same_partition`, this also compares the participant and contact columns that
+interval and categorical partitions read.
+"""
+same_assignment(a::IntervalPartition{D}, b::IntervalPartition{D}) where {D} =
+    same_partition(a, b) && a.participant_col == b.participant_col &&
+    a.contact_col == b.contact_col
+
+same_assignment(a::CategoricalPartition{D}, b::CategoricalPartition{D}) where {D} =
+    same_partition(a, b) && a.participant_col == b.participant_col &&
+    a.contact_col == b.contact_col
+
+same_assignment(a::ProductPartition{D}, b::ProductPartition{D}) where {D} =
+    length(a.factors) == length(b.factors) &&
+    all(same_assignment(x, y) for (x, y) in zip(a.factors, b.factors))
+
+same_assignment(a::AbstractPartition, b::AbstractPartition) = a === b
+
+# The fields `same_assignment` compares, as a tuple.
+_assignment_key(p::IntervalPartition) = (_partition_key(p)..., p.participant_col, p.contact_col)
+_assignment_key(p::CategoricalPartition) = (_partition_key(p)..., p.participant_col, p.contact_col)
+_assignment_key(p::ProductPartition) = (:product, map(_assignment_key, p.factors)...)
+_assignment_key(p::AbstractPartition) = (:other, typeof(p))
 
 # ---------------------------------------------------------------------------
 # Contact survey

@@ -46,6 +46,18 @@ coarsen
 refine
 ```
 
+## Coarse Partitions for Survey Construction
+
+```@docs
+MappedPartition
+mapped_partition
+mapped_partition_map
+partition_map
+agrees_on
+validate_assignment
+same_assignment
+```
+
 ## Activity Refinement
 
 ```@docs
