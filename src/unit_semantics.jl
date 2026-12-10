@@ -109,7 +109,8 @@ function reinterpret_units(cm::ContactMatrix, target::UnitSemantics)
         (_iszero_value(pop[j]) && col_exp != 0) && continue   # column is zero; leave it zero
         for i in 1:n
             (_iszero_value(pop[i]) && row_exp != 0) && continue
-            R[i, j] = M[i, j] * float(pop[i])^row_exp * float(pop[j])^col_exp
+            R[i, j] = M[i, j] * _unit_power(float(pop[i]), row_exp) *
+                      _unit_power(float(pop[j]), col_exp)
         end
     end
     ContactMatrix(R, cm.partition, pop, target)

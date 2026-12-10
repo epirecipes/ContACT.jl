@@ -498,3 +498,9 @@ function _group_index_from_label(cm::ContactMatrix, label::AbstractString)
         "target label $(repr(label)) must match exactly one group label"))
     only(matches)
 end
+
+# `x^e` for the population exponents, which are -1, 0 or 1. Written as a branch rather
+# than `x^e`: on CPUs without a hardware fused multiply-add, Julia evaluates a float
+# raised to an integer power through `Base.fma_emulated`, which reinterprets bits and
+# which Mooncake refuses to differentiate.
+_unit_power(x, e::Integer) = e == 0 ? one(x) : e == 1 ? x : e == -1 ? inv(x) : x^e

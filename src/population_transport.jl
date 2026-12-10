@@ -134,7 +134,7 @@ function transport_population(cm::ContactMatrix, target_population::AbstractVect
     if map(_primal_values, N′) == map(_primal_values, population(cm))
         a, b = population_exponents(cm.semantics)
         r = population(cm) ./ N′
-        R = matrix(cm) .* (r .^ a) .* (permutedims(r) .^ b)
+        R = matrix(cm) .* _unit_power.(r, a) .* _unit_power.(permutedims(r), b)
         return ContactMatrix(R, cm.partition, N′, cm.semantics)
     end
 
