@@ -43,7 +43,9 @@ record is dropped at one partition exactly when it is dropped at the other.
 `PartitionMap` does not check this. An interval map whose coarse partition starts above
 the fine one, a projection that marginalises a factor with missing values, and a
 categorical merge whose coarse levels never appear in the data all break it, and the
-two routes then differ even with `population=nothing`. The condition is expected to be
+two routes then differ even with `population=nothing`. `mapped_partition(f)` builds a
+coarse partition that agrees by construction, and `agrees_on(survey, f)` and
+`validate_assignment(survey, f)` check an independently built one. The condition is expected to be
 required for agreement for arbitrary contact-count data, but that is not proved. A
 particular survey may agree without it — for example,
 when all fine participant groups in a fibre have the same coarse contact profile —
@@ -109,7 +111,7 @@ function compute_matrix(survey::ContactSurvey, partition::AbstractPartition;
     participant_weights = zeros(Float64, n)
 
     # Map part_id to row index for O(1) lookup
-    part_id_to_idx = Dict(id => i for (i, id) in enumerate(survey.participants.part_id))
+    part_id_to_idx = _participant_index(survey)
     dropped_missing_contact_group = 0
     dropped_unknown_participant = 0
     dropped_missing_participant_group = 0
@@ -160,6 +162,12 @@ function compute_matrix(survey::ContactSurvey, partition::AbstractPartition;
 
     ContactMatrix(M, partition, pop, MeanContacts())
 end
+
+# Row of each participant id. A duplicated id, which only a survey mutated after
+# construction can contain, maps to its last row. `compute_matrix` and `agrees_on` both
+# use this, so they always read a contact's participant from the same row.
+_participant_index(survey::ContactSurvey) =
+    Dict(id => i for (i, id) in enumerate(survey.participants.part_id))
 
 function _warn_dropped_contacts(context::AbstractString;
                                 missing_contact_group::Int=0,

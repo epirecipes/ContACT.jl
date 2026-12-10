@@ -44,11 +44,19 @@ construction.
 Written in `MeanContacts`, where the split is the single factor `N_i / N_I`, and
 carried to the other representations by the representation isomorphisms, so that
 `reinterpret_units(refine(cm, fine, p), s) ≈ refine(reinterpret_units(cm, s), fine, p)`
-— exact in real arithmetic, agreeing to about 15 significant digits in floating point.
+— exact in real arithmetic, agreeing to about the input's floating-point precision (15 significant
+digits in `Float64`).
 """
 refine(cm::ContactMatrix, fine::AbstractPartition,
        fine_population::AbstractVector{<:Real}) =
     _via(MeanContacts(), c -> _refine_mean(c, fine, fine_population), cm)
+
+# The coarse group of each fine group, as a vector. Building it constructs Catlab
+# objects, which is bookkeeping with no derivative; the AD extensions declare this
+# function constant, since Mooncake and Enzyme cannot differentiate Catlab's
+# constructors.
+_refinement_map(fine::AbstractPartition, coarse::AbstractPartition) =
+    _assignments(PartitionMap(fine, coarse))
 
 # Refinement in its home representation, `MeanContacts`.
 function _refine_mean(cm::ContactMatrix, fine::AbstractPartition,
@@ -61,17 +69,15 @@ function _refine_mean(cm::ContactMatrix, fine::AbstractPartition,
         "fine_population length $(length(fine_population)) ≠ fine groups $n_fine"))
 
     # Build the mapping from fine to coarse
-    f = PartitionMap(fine, coarse)
-    fmap = _assignments(f)
+    fmap = _refinement_map(fine, coarse)
 
     M_coarse = matrix(cm)
-    pop_fine = Float64.(fine_population)
+    # Integer populations become floats; floats, rationals and AD number types keep
+    # their type, so the arrays below take their element types from the inputs.
+    pop_fine = collect(_accumulation_type(eltype(fine_population)), fine_population)
 
     # Population within each coarse group
-    pop_coarse = zeros(Float64, n_coarse)
-    for i in 1:n_fine
-        pop_coarse[fmap[i]] += pop_fine[i]
-    end
+    pop_coarse = _fibre_totals(eltype(pop_fine), pop_fine, fmap, n_coarse)
     pop_cm = population(cm)
     isapprox(pop_coarse, pop_cm; rtol=1e-8, atol=1e-8) || throw(ArgumentError(
         "fine_population must aggregate to the ContactMatrix population under the refinement map"))
@@ -80,30 +86,31 @@ function _refine_mean(cm::ContactMatrix, fine::AbstractPartition,
     # prior put whole people into an empty coarse group — bypassing the guard below
     # on the one group it exists to protect. Which groups are empty must match exactly.
     for I in 1:n_coarse
-        (pop_coarse[I] == 0) == (pop_cm[I] == 0) || throw(ArgumentError(
+        _iszero_value(pop_coarse[I]) == _iszero_value(pop_cm[I]) || throw(ArgumentError(
             "coarse group $I is empty in one population but not the other " *
             "(matrix $(pop_cm[I]), aggregated fine_population $(pop_coarse[I])); " *
             "fine_population must sum to exactly zero for an empty coarse group"))
     end
 
     for I in 1:n_coarse
-        pop_coarse[I] == 0 || continue
-        all(iszero, @view M_coarse[I, :]) || throw(ArgumentError(
+        _iszero_value(pop_coarse[I]) || continue
+        all(_iszero_value, @view M_coarse[I, :]) || throw(ArgumentError(
             "cannot refine coarse group $I: zero population with nonzero contacts in its row, " *
             "so there are no population shares to split them by"))
-        all(iszero, @view M_coarse[:, I]) || throw(ArgumentError(
+        all(_iszero_value, @view M_coarse[:, I]) || throw(ArgumentError(
             "cannot refine coarse group $I: zero population with nonzero contacts in its column, " *
             "which its fine subgroups cannot carry"))
     end
 
     # Each fine group's share of its coarse group's contacts. The guard above leaves
-    # only zero rows at a zero coarse population, so the 0.0 branch multiplies zeros.
-    share = [pop_coarse[fmap[i]] > 0 ? pop_fine[i] / pop_coarse[fmap[i]] : 0.0
-             for i in 1:n_fine]
+    # only zero rows at a zero coarse population, so the zero branch multiplies zeros.
+    Ts = typeof(one(eltype(pop_fine)) / one(eltype(pop_fine)))
+    share = Ts[_ispositive_value(pop_coarse[fmap[i]]) ? pop_fine[i] / pop_coarse[fmap[i]] : zero(Ts)
+               for i in 1:n_fine]
 
-    M_fine = zeros(Float64, n_fine, n_fine)
+    M_fine = zeros(promote_type(eltype(M_coarse), Ts), n_fine, n_fine)
     for j in 1:n_fine
-        pop_fine[j] == 0 && continue   # no participants, so the column stays zero
+        _iszero_value(pop_fine[j]) && continue   # no participants, so the column stays zero
         J = fmap[j]
         for i in 1:n_fine
             M_fine[i, j] = M_coarse[fmap[i], J] * share[i]

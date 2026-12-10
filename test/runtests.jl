@@ -18,6 +18,13 @@ import ContACT: ⊕, ⊗, ↓, ↑, ⤊, ⊠, ▷, ↔, ρ, ×
 # Test data: synthetic survey
 # ---------------------------------------------------------------------------
 
+# A partition type defined outside ContACT, for the equality and hash fallbacks.
+struct ExternalPartition <: AbstractPartition{:age}
+    labels::Vector{String}
+end
+ContACT.assign_participant_group(::ExternalPartition, row) = 1
+ContACT.assign_contact_group(::ExternalPartition, row) = 1
+
 function make_test_survey()
     # 10 participants, ages 5–70
     participants = DataFrame(
@@ -811,6 +818,223 @@ end
     direct3 = quiet(() -> compute_matrix(s3, coarse3))
     @test matrix(via3) == fill(1.0, 1, 1)
     @test matrix(direct3) == fill(0.0, 1, 1)
+end
+
+@testset "mapped partitions and assignment checks" begin
+    quiet(f) = @test_logs min_level=Base.CoreLogging.Error f()
+
+    # The three maps from the previous testset. In each, agrees_on and
+    # validate_assignment reject the independently built coarse partition, and the
+    # partition derived with mapped_partition gives the same matrix as ▷ then ↓.
+    s1 = ContactSurvey(DataFrame(part_id=[1, 2], part_age=[2.0, 30.0]),
+                       DataFrame(part_id=[1, 2], cnt_age=[2.0, 30.0]))
+    f1 = PartitionMap(AgePartition([0, 5, 18]), AgePartition([5, 18]))
+
+    s2 = ContactSurvey(
+        DataFrame(part_id=[1, 2], part_age=[10.0, 30.0],
+                  part_sex=Union{Missing,String}["f", missing]),
+        DataFrame(part_id=[1, 2], cnt_age=[10.0, 30.0],
+                  cnt_sex=Union{Missing,String}["f", "m"]))
+    age = AgePartition([0, 18])
+    f2 = PartitionMap(ProductPartition((age, CategoricalPartition(:sex, ["f", "m"]))), age)
+
+    s3 = ContactSurvey(DataFrame(part_id=[1, 2], part_eth=["a", "b"]),
+                       DataFrame(part_id=[1, 2], cnt_eth=["a", "b"]))
+    eth(levels) = CategoricalPartition(:eth, levels;
+        participant_col=:part_eth, contact_col=:cnt_eth)
+    f3 = PartitionMap(eth(["a", "b"]), eth(["ab"]), Dict("a" => "ab", "b" => "ab"))
+
+    for (s, f, expected) in ((s1, f1, [1.0 0.0; 0.0 1.0]),
+                             (s2, f2, [1.0 0.0; 0.0 0.0]),
+                             (s3, f3, fill(1.0, 1, 1)))
+        @test !agrees_on(s, f)
+        @test_throws ArgumentError validate_assignment(s, f)
+
+        m = mapped_partition(f)
+        @test group_labels(m) == group_labels(f.codomain)
+        @test dimension(m) == dimension(f.codomain)
+        via = quiet(() -> compute_matrix(s, f.domain)) ↓ f
+        direct = quiet(() -> compute_matrix(s, m))
+        @test matrix(direct) ≈ expected atol=1e-12 rtol=1e-12
+        @test matrix(via) ≈ matrix(direct) atol=1e-12 rtol=1e-12
+        @test population(via) == population(direct)   # unit weights: integer sums
+
+        # the same map, aimed at the derived partition, passes both checks
+        g = PartitionMap(f.domain, m, collect(f.mapping))
+        @test agrees_on(s, g)
+        @test validate_assignment(s, g) === true
+    end
+
+    # The error names the first disagreeing record.
+    err = try validate_assignment(s1, f1); nothing catch e; e end
+    @test err isa ArgumentError
+    @test occursin("participant row 1", err.msg)
+    @test occursin("expected group 1 ([5,18)) from fine group 1 ([0,5))", err.msg)
+    @test occursin("assigns no group", err.msg)
+
+    # A contact is reported when every participant agrees ...
+    s4 = ContactSurvey(DataFrame(part_id=[1], part_age=[30.0]),
+                       DataFrame(part_id=[1, 1], cnt_age=[30.0, 2.0]))
+    err4 = try validate_assignment(s4, f1); nothing catch e; e end
+    @test occursin("contact row 2", err4.msg)
+    # ... but not when its participant has no group, since ▷ drops it on both routes
+    s5 = ContactSurvey(DataFrame(part_id=[1, 2], part_age=[30.0, missing]),
+                       DataFrame(part_id=[1, 2], cnt_age=[30.0, 2.0]))
+    @test agrees_on(s5, f1)
+
+    # A pair that agrees: the calibration testset's partitions.
+    survey = make_test_survey()
+    fine = AgePartition([0, 18, 45, 65]); coarse = AgePartition([0, 45])
+    @test agrees_on(survey, PartitionMap(fine, coarse, [1, 1, 2, 2]))
+    @test validate_assignment(survey, PartitionMap(fine, coarse, [1, 1, 2, 2])) === true
+
+    # Flattening: two steps and one step give equal partitions with equal hashes,
+    # whether the second map starts from the derived partition or from its layout.
+    a, b, c = eth(["a", "b", "c"]), eth(["ab", "c"]), eth(["abc"])
+    f = PartitionMap(a, b, [1, 1, 2])
+    g = PartitionMap(b, c, [1, 1])
+    m = mapped_partition(f)
+    one_step = mapped_partition(g ∘ f)
+    from_layout = mapped_partition(m, g)
+    from_derived = mapped_partition(PartitionMap(m, c, [1, 1]))
+    @test from_layout == one_step
+    @test from_derived == one_step
+    @test hash(from_layout) == hash(one_step) == hash(from_derived)
+    @test length(Set([one_step, from_layout, from_derived])) == 1
+    @test from_layout.base === a && from_layout.index == [1, 1, 1]
+    @test partition_map(from_layout).domain === a
+    @test collect(partition_map(from_layout).mapping) == [1, 1, 1]
+    @test_throws ArgumentError mapped_partition(m, PartitionMap(a, c, [1, 1, 1]))
+
+    # A derived partition is never == to an ordinary one, ...
+    @test m != b && b != m
+    # ... and derived partitions compare the columns their fine partition reads,
+    # though the fine partitions themselves compare equal without them.
+    a_other = CategoricalPartition(:eth, ["a", "b", "c"];
+        participant_col=:part_eth2, contact_col=:cnt_eth)
+    @test a_other == a
+    @test !same_assignment(a_other, a)
+    @test mapped_partition(PartitionMap(a_other, b, [1, 1, 2])) != m
+
+    # labels: replaced on request, compared by ==, checked for length
+    relabelled = mapped_partition(f1; labels=["[0,18)", "18+"])
+    @test group_labels(relabelled) == ["[0,18)", "18+"]
+    @test relabelled != mapped_partition(f1)
+    @test_throws ArgumentError mapped_partition(f1; labels=["only one"])
+
+    # hash agrees with == on ordinary partitions too, including across limit types
+    # and signed zeros
+    @test AgePartition([0, 5]) == IntervalPartition{:age,Int}([0, 5])
+    @test hash(AgePartition([0, 5])) == hash(IntervalPartition{:age,Int}([0, 5]))
+    @test hash(AgePartition([-0.0, 5.0])) == hash(AgePartition([0.0, 5.0]))
+    @test length(Set([AgePartition([0, 5]), AgePartition([0.0, 5.0]),
+                      IntervalPartition{:age,Int}([0, 5])])) == 1
+
+    # Signed zero, intervals: the constructor turns -0.0 into 0.0 and so does the record
+    # lookup, so ==, hash, same_assignment and the assignment itself agree, and
+    # [-0.0, 0.0] is rejected as a repeated limit.
+    @test age_limits(AgePartition([-0.0, 5.0])) == [0.0, 5.0]
+    @test ContACT.assign_group(AgePartition([-0.0, 5.0]), -0.0) == 1
+    @test_throws ArgumentError AgePartition([-0.0, 0.0, 5.0])
+    # Signed zero, categories: levels keep isequal semantics, as the lookup does, so
+    # -0.0 and 0.0 are distinct levels and partitions differing in them are !=.
+    zp = CategoricalPartition(:x, [0.0, 1.0]; labels=["zero", "one"])
+    zm = CategoricalPartition(:x, [-0.0, 1.0]; labels=["zero", "one"])
+    @test zp != zm && !same_assignment(zp, zm) && length(Set([zp, zm])) == 2
+    @test ContACT.assign_group(zm, -0.0) == 1 && ContACT.assign_group(zp, -0.0) === nothing
+    @test n_groups(CategoricalPartition(:x, [-0.0, 0.0])) == 2
+
+    # Exactly equal limits of different numeric types hash alike.
+    qa = IntervalPartition{:age,Rational{Int}}([0, 1//3]; labels=["a", "b"])
+    qb = IntervalPartition{:age,Rational{BigInt}}([0, big(1)//3]; labels=["a", "b"])
+    @test qa == qb && hash(qa) == hash(qb) && length(Set([qa, qb])) == 1
+
+    # PartitionMap copies the vector it is given, and compares by its groups; lifting
+    # maps to mapped partitions respects composition.
+    v = [1, 1, 2]
+    fv = PartitionMap(a, b, v)
+    v[1] = 99
+    @test collect(fv.mapping) == [1, 1, 2]
+    @test fv == PartitionMap(a, b, [1, 1, 2]) && hash(fv) == hash(PartitionMap(a, b, [1, 1, 2]))
+    @test fv != PartitionMap(a, b, [1, 2, 2])
+    @test partition_map(mapped_partition(f)) == PartitionMap(a, b, [1, 1, 2])
+    lift_g = mapped_partition_map(PartitionMap(mapped_partition(f), c, [1, 1]))
+    @test lift_g ∘ mapped_partition_map(f) == PartitionMap(a, lift_g.codomain, [1, 1, 1])
+    @test lift_g.codomain == mapped_partition(g ∘ f)
+
+    # A partition type defined outside ContACT is equal to itself and hashes, and so is
+    # a mapped partition built on it.
+    ext = ExternalPartition(["all"])
+    @test ext == ext && hash(ext) == hash(ext) && ext != AgePartition([0])
+    m_ext = mapped_partition(PartitionMap(ext, AgePartition([0]), [1]))
+    @test m_ext == m_ext && length(Set([m_ext, m_ext])) == 1
+
+
+    # A record that cannot be assigned makes agrees_on throw, as compute_matrix does,
+    # even when its participant has no group and so it would not be compared.
+    s_bad = ContactSurvey(DataFrame(part_id=[1, 2], part_age=[30.0, missing]),
+                          DataFrame(part_id=[1, 2], cnt_age=Any[30.0, "unknown"]))
+    f_id = PartitionMap(AgePartition([0, 18]), AgePartition([0, 18]), [1, 2])
+    @test_throws MethodError compute_matrix(s_bad, f_id.domain)
+    @test_throws MethodError agrees_on(s_bad, f_id)
+    @test_throws MethodError validate_assignment(s_bad, f_id)
+
+    # The constructor checks what mapped_partition guarantees.
+    @test_throws ArgumentError MappedPartition(PartitionMap(a, b, [1, 1, 2]), ["only one"])
+    @test_throws ArgumentError MappedPartition(PartitionMap(m, c, [1, 1]), ["abc"])
+    @test_throws ArgumentError MappedPartition(PartitionMap(a, m, [1, 1, 2]), ["ab", "c"])
+    bad_range = ContACT.PartitionMap{:eth,:eth,typeof(a),typeof(b)}(a, b, FinFunction([1, 1, 3], 3))
+    @test_throws ArgumentError MappedPartition(bad_range, ["ab", "c"])
+    bad_length = ContACT.PartitionMap{:eth,:eth,typeof(a),typeof(b)}(a, b, FinFunction([1, 1], 2))
+    @test_throws ArgumentError MappedPartition(bad_length, ["ab", "c"])
+
+    # mapped_partition_map aims f at the mapped partition, so the two routes give
+    # matrices at the same partition that can be combined with ⊕; aiming the next map
+    # at a mapped partition continues the chain.
+    h1 = mapped_partition_map(f1)
+    @test h1.codomain == mapped_partition(f1)
+    via_h = compute_matrix(s1, f1.domain) ↓ h1
+    direct_h = quiet(() -> compute_matrix(s1, h1.codomain))
+    @test via_h.partition == direct_h.partition
+    @test matrix(via_h ⊕ direct_h) ≈ 2 .* matrix(direct_h) atol=1e-12 rtol=1e-12
+    @test_throws ArgumentError compute_matrix(s1, f1.domain) ↓ f1 ⊕ direct_h
+    hb = mapped_partition_map(f)
+    hc = mapped_partition_map(PartitionMap(hb.codomain, c, [1, 1]))
+    survey_abc = ContactSurvey(
+        DataFrame(part_id=[1, 2, 3], part_eth=["a", "b", "c"]),
+        DataFrame(part_id=[1, 2, 3, 3], cnt_eth=["c", "a", "b", "c"]))
+    step = (compute_matrix(survey_abc, a) ↓ hb) ↓ hc
+    @test step.partition == mapped_partition(g ∘ f)
+    @test matrix(step) ≈ matrix(compute_matrix(survey_abc, mapped_partition(g ∘ f))) atol=1e-12 rtol=1e-12
+end
+
+@testset "mapped partition agrees with ▷ then ↓ on a degenerate weighted survey" begin
+    # A non-contiguous map [1, 2, 1, 2] with an empty third coarse group; a fine group
+    # with a zero-weight participant, one with participants but no contacts reported
+    # into it, one with contacts reported into it but no participants; missing groups on
+    # both sides; weights from 1e-6 to 1e9.
+    quiet(f) = @test_logs min_level=Base.CoreLogging.Error f()
+    eth(levels) = CategoricalPartition(:eth, levels;
+        participant_col=:part_eth, contact_col=:cnt_eth)
+    fine = eth(["a", "b", "c", "d"])
+    f = PartitionMap(fine, eth(["X", "Y", "Z"]), [1, 2, 1, 2])
+    parts = DataFrame(part_id=1:6,
+        part_eth=Union{Missing,String}["a", "a", "c", "d", missing, "c"],
+        w=[1e9, 1e-6, 3.0, 0.0, 5.0, 2.5])
+    cnts = DataFrame(part_id=[1, 1, 2, 3, 3, 4, 5, 6, 6, 1],
+        cnt_eth=Union{Missing,String}["b", "a", "b", "a", "d", "a", "a", missing, "b", "a"])
+    s = ContactSurvey(parts, cnts)
+    h = mapped_partition_map(f)
+    for wt in (nothing, :w)
+        via = quiet(() -> compute_matrix(s, fine; weights=wt)) ↓ h
+        direct = quiet(() -> compute_matrix(s, h.codomain; weights=wt))
+        @test via.partition == direct.partition
+        scale = maximum(abs.(matrix(direct)))
+        @test scale > 0
+        @test maximum(abs.(matrix(via) .- matrix(direct))) <= 1e-12 * scale
+        @test population(via) ≈ population(direct) rtol=1e-12
+        @test all(iszero, matrix(direct)[:, 3])   # the empty coarse group
+    end
 end
 
 @testset "dropped contacts are excluded, not miscounted" begin
@@ -2145,6 +2369,9 @@ end
         "Enzyme, reverse mode" => DI.AutoEnzyme(mode=Enzyme.Reverse),
         "Enzyme, forward mode" => DI.AutoEnzyme(mode=Enzyme.Forward),
     ]
+    # DifferentiationInterface does not compile a ReverseDiff tape when given constant
+    # data, so the "compiled tape" entry runs plain ReverseDiff; compiled tapes are
+    # tested directly below.
     @testset "$name" for (name, backend) in backends
         value, gradient = DI.value_and_gradient(SR, backend, X)
         @test value == SR(X)
@@ -2229,6 +2456,9 @@ end
         "Enzyme, reverse mode" => DI.AutoEnzyme(mode=Enzyme.Reverse),
         "Enzyme, forward mode" => DI.AutoEnzyme(mode=Enzyme.Forward),
     ]
+    # DifferentiationInterface does not compile a ReverseDiff tape when given constant
+    # data, so the "compiled tape" entry runs plain ReverseDiff; compiled tapes are
+    # tested directly below.
     @testset "$name" for (name, backend) in backends
         gradient(f, x, data) = DI.gradient(f, backend, x, DI.Constant(data))
         @test gradient(τ_weighted, [2.5;;], one_group) ≈ d_one_group rtol = 1e-10
@@ -2252,6 +2482,197 @@ end
 # function below is recorded at `x_record` and run at `x_run`, and the gradient must be
 # the one at `x_run`. DifferentiationInterface records and runs at the same point, so the
 # testset above cannot detect a gradient left over from recording.
+# Coarsening allocates its arrays with the input's element types, and so does the unit
+# conversion around it, so every backend can differentiate through ↓. Its zero-population
+# guards test values only, since ForwardDiff's Dual compares its partials as well.
+@testset "Coarsening derivatives on every AD backend" begin
+    eth(levels) = CategoricalPartition(:eth, levels;
+        participant_col=:part_eth, contact_col=:cnt_eth)
+    fine = eth(["a", "b", "c", "d"])
+    f = PartitionMap(fine, eth(["X", "Y", "Z"]), [1, 2, 1, 2])
+    M0 = [2.0 1.0 0.5 0.2; 1.0 3.0 1.0 0.4; 0.5 1.0 1.5 0.3; 0.2 0.4 0.3 1.0]
+    E = zeros(4, 4); E[1, 2] = 1.0; E[3, 4] = 0.5
+    N0 = [100.0, 250.0, 80.0, 40.0]
+    W = [1.0 2.0 3.0; 4.0 5.0 6.0; 7.0 8.0 9.0]
+
+    # The data go through DI.Constant rather than being captured: Enzyme cannot prove a
+    # closure over local variables read-only. `conv` is applied before coarsening.
+    data(h; M=M0, fine=fine, conv=identity) = (M=M, E=E, N=N0, fine=fine, h=h, W=W, conv=conv)
+    # with respect to matrix entries
+    entries(b, d) =
+        sum(matrix(d.conv(ContactMatrix(d.M .+ b[1] .* d.E, d.fine, d.N)) ↓ d.h) .* d.W)
+    # with respect to the population
+    pops(N, d) = sum(matrix(d.conv(ContactMatrix(d.M, d.fine, N)) ↓ d.h) .* d.W)
+
+    central(F, x, d) = [(F(x .+ 1e-6 .* (eachindex(x) .== k), d) -
+                         F(x .- 1e-6 .* (eachindex(x) .== k), d)) / 2e-6 for k in eachindex(x)]
+    # one-sided, for a population at zero, which cannot go negative
+    forward(F, x, d) = [(F(x .+ 1e-6 .* (eachindex(x) .== k), d) - F(x, d)) / 1e-6
+                        for k in eachindex(x)]
+
+    mapped, plain = data(mapped_partition_map(f)), data(f)
+    counts = data(mapped_partition_map(f); conv=to_counts)
+    # An age partition holds floating-point limits, which Enzyme cannot prove constant,
+    # so with Enzyme it needs runtime activity; a categorical partition does not.
+    age = AgePartition([0, 5, 18, 65])
+    aged = data(PartitionMap(age, AgePartition([0, 18, 65]), [1, 1, 2, 3]); fine=age)
+    # A zero-population group with a zero participant column, merged with another
+    # group (shared) or alone in its coarse group (own), in two representations.
+    Mz = copy(M0); Mz[:, 4] .= 0.0
+    Nz = [100.0, 250.0, 80.0, 0.0]
+    zero_cases = [data(PartitionMap(fine, eth(["X", "Y", "Z"]), map); M=Mz, conv=conv)
+                  for map in ([1, 2, 1, 2], [1, 2, 1, 3]), conv in (identity, to_counts)]
+
+    backends = [
+        "ForwardDiff" => DI.AutoForwardDiff(),
+        "ReverseDiff" => DI.AutoReverseDiff(),
+        "ReverseDiff, compiled tape" => DI.AutoReverseDiff(compile=true),
+        "Mooncake" => DI.AutoMooncake(),
+        "Enzyme, reverse mode" => DI.AutoEnzyme(mode=Enzyme.Reverse),
+        "Enzyme, forward mode" => DI.AutoEnzyme(mode=Enzyme.Forward),
+    ]
+    runtime(backend) = backend isa DI.AutoEnzyme ?
+        DI.AutoEnzyme(mode=Enzyme.set_runtime_activity(backend.mode)) : backend
+    # DifferentiationInterface does not compile a ReverseDiff tape when given constant
+    # data, so the "compiled tape" entry runs plain ReverseDiff; compiled tapes are
+    # tested directly below.
+    @testset "$name" for (name, backend) in backends
+        g = DI.gradient(entries, backend, [0.3], DI.Constant(mapped))
+        @test g ≈ central(entries, [0.3], mapped) rtol = 1e-6
+        @test g ≈ DI.gradient(entries, backend, [0.3], DI.Constant(plain)) rtol = 1e-12
+        @test DI.gradient(entries, backend, [0.3], DI.Constant(counts)) ≈
+              central(entries, [0.3], counts) rtol = 1e-6
+        @test DI.gradient(pops, backend, N0, DI.Constant(mapped)) ≈
+              central(pops, N0, mapped) rtol = 1e-5
+        # In ContactCounts the coarsened matrix depends on the population only through
+        # the conversion from MeanContacts, which this exercises.
+        @test DI.gradient(pops, backend, N0, DI.Constant(counts)) ≈
+              central(pops, N0, counts) rtol = 1e-5
+        @test DI.gradient(entries, runtime(backend), [0.3], DI.Constant(aged)) ≈
+              central(entries, [0.3], aged) rtol = 1e-6
+        @test DI.gradient(pops, runtime(backend), N0, DI.Constant(aged)) ≈
+              central(pops, N0, aged) rtol = 1e-5
+        for d in zero_cases
+            @test DI.gradient(pops, runtime(backend), Nz, DI.Constant(d)) ≈
+                  forward(pops, Nz, d) rtol = 1e-4 atol = 1e-9
+        end
+    end
+
+    # A compiled tape replays the branch it recorded, so it is valid only while the same
+    # coarse groups are empty. Recorded and run at different positive populations it is
+    # right. Recorded with coarse group Z = {c, d} empty and run with it populated, it
+    # returns zeros for c and d, whose weights within Z then vary.
+    compiled_gradient(F, d, recorded, run) =
+        ReverseDiff.gradient!(similar(run), ReverseDiff.compile(
+            ReverseDiff.GradientTape(x -> F(x, d), recorded)), run)
+    moved = [120.0, 200.0, 90.0, 60.0]
+    @test compiled_gradient(pops, mapped, N0, moved) ≈ central(pops, moved, mapped) rtol = 1e-5
+    own = data(PartitionMap(fine, eth(["X", "Y", "Z"]), [1, 2, 3, 3]))
+    g_stale = compiled_gradient(pops, own, [100.0, 250.0, 0.0, 0.0], N0)
+    @test g_stale[3:4] == [0.0, 0.0]
+    @test !isapprox(g_stale, central(pops, N0, own); rtol=1e-3)
+    # The same holds for a fine group under a unit conversion. With x = (c, n) the
+    # contact counts and population of group q in ContactCounts, recorded with q empty
+    # and run with it populated, the coarse group stays populated throughout, yet the
+    # derivative with respect to c is 0 where plain ReverseDiff gives 2.
+    two = eth(["p", "q"])
+    merge = PartitionMap(two, eth(["pq"]), [1, 1])
+    q_counts(x) = sum(matrix(ContactMatrix([4.0 x[1]; 2.0 x[1]], two, [5.0, x[2]],
+                                           ContactCounts()) ↓ merge))
+    stale_q = ReverseDiff.gradient!(zeros(2), ReverseDiff.compile(
+        ReverseDiff.GradientTape(q_counts, [0.0, 0.0])), [1.0, 3.0])
+    @test stale_q[1] == 0.0
+    @test ReverseDiff.gradient(q_counts, [1.0, 3.0])[1] ≈ 2.0
+end
+
+# Refinement and population transport allocate with the input's element types too, and
+# refinement's partition map is built in a helper the AD extensions treat as constant.
+@testset "Refinement and transport derivatives on every AD backend" begin
+    backends = [
+        "ForwardDiff" => DI.AutoForwardDiff(),
+        "ReverseDiff" => DI.AutoReverseDiff(),
+        "Mooncake" => DI.AutoMooncake(),
+        "Enzyme, reverse mode" => DI.AutoEnzyme(mode=Enzyme.set_runtime_activity(Enzyme.Reverse)),
+        "Enzyme, forward mode" => DI.AutoEnzyme(mode=Enzyme.set_runtime_activity(Enzyme.Forward)),
+    ]
+    central(F, x, d) = [(F(x .+ 1e-6 .* (eachindex(x) .== k), d) -
+                         F(x .- 1e-6 .* (eachindex(x) .== k), d)) / 2e-6 for k in eachindex(x)]
+    W4 = reshape(collect(1.0:16.0), 4, 4)
+
+    # refine: the fine population must aggregate to the coarse one, so the population
+    # direction moves people between the two fine groups of one coarse group.
+    rdata(conv) = (M=[2.0 1.0; 1.0 3.0], E=[0.0 1.0; 1.0 0.0], coarse=AgePartition([0, 18]),
+                   Nc=[300.0, 500.0], fine=AgePartition([0, 5, 18, 65]),
+                   N=[100.0, 200.0, 300.0, 200.0], move=[1.0, -1.0, 0.0, 0.0], W=W4, conv=conv)
+    r_entries(b, d) = sum(matrix(refine(d.conv(ContactMatrix(d.M .+ b[1] .* d.E, d.coarse, d.Nc)),
+                                        d.fine, d.N)) .* d.W)
+    r_split(t, d) = sum(matrix(refine(d.conv(ContactMatrix(d.M, d.coarse, d.Nc)),
+                                      d.fine, d.N .+ t[1] .* d.move)) .* d.W)
+
+    # transport_population, away from the identity and at it, in every representation
+    eth(levels) = CategoricalPartition(:eth, levels;
+        participant_col=:part_eth, contact_col=:cnt_eth)
+    NF = [100.0, 250.0, 80.0, 40.0]
+    tdata(conv) = (M=[2.0 1.0 0.5 0.2; 1.0 3.0 1.0 0.4; 0.5 1.0 1.5 0.3; 0.2 0.4 0.3 1.0],
+                   fine=eth(["a", "b", "c", "d"]), N=NF, W=W4, conv=conv)
+    t_target(N, d) = sum(matrix(transport_population(d.conv(ContactMatrix(d.M, d.fine, d.N)), N)) .* d.W)
+
+    @testset "$name" for (name, backend) in backends
+        for conv in (identity, to_counts)
+            d = rdata(conv)
+            @test DI.gradient(r_entries, backend, [0.3], DI.Constant(d)) ≈
+                  central(r_entries, [0.3], d) rtol = 1e-6
+            @test DI.gradient(r_split, backend, [0.0], DI.Constant(d)) ≈
+                  central(r_split, [0.0], d) rtol = 1e-5 atol = 1e-12
+        end
+        for conv in (identity, to_counts, to_per_capita)
+            d = tdata(conv)
+            away = [130.0, 300.0, 70.0, 50.0]
+            @test DI.gradient(t_target, backend, away, DI.Constant(d)) ≈
+                  central(t_target, away, d) rtol = 1e-5 atol = 1e-12
+            # At the source population itself the entries are bitwise the input's, and
+            # the derivative is still the transport's.
+            @test DI.gradient(t_target, backend, NF, DI.Constant(d)) ≈
+                  central(t_target, NF, d) rtol = 1e-5 atol = 1e-12
+        end
+    end
+end
+
+# Domain checks and zero-population guards read values only, so ForwardDiff does not
+# reject a valid zero because of its partials, and integer populations are summed as
+# floats.
+@testset "zero boundaries under ForwardDiff, and integer populations" begin
+    one_group = CategoricalPartition(:x, ["p"])
+    # M = [t], N = [t] is valid for t ≥ 0; its counts are t², with derivative 0 at 0.
+    @test ForwardDiff.derivative(
+        t -> matrix(to_counts(ContactMatrix(fill(t, 1, 1), one_group, [t])))[1], 0.0) == 0.0
+    # N = [-t] is valid for t ≤ 0, so approaching zero from below is allowed.
+    @test ForwardDiff.derivative(
+        t -> population(ContactMatrix(fill(1.0, 1, 1), one_group, [-t]))[1], 0.0) == -1.0
+    # UInt8 populations are summed as floats rather than overflowing at 256.
+    two = CategoricalPartition(:x, ["p", "q"])
+    merge = PartitionMap(two, CategoricalPartition(:x, ["pq"]), [1, 1])
+    cmu = ContactMatrix(UInt8[2 1; 1 3], two, UInt8[200, 100])
+    @test population(cmu ↓ merge) == [300.0]
+    @test matrix(cmu ↓ merge) ≈ fill((3 * 200 + 4 * 100) / 300, 1, 1)
+    @test population(cmu ↓ merge) == population((cmu ↓ PartitionMap(two, two, [1, 2])) ↓ merge)
+    # An identity transport of an integer matrix keeps every entry exactly.
+    big_entry = ContactMatrix(fill(typemax(Int), 1, 1), one_group, [1])
+    @test matrix(transport_population(big_entry, [1]))[1] === typemax(Int)
+    # Float32 and Float16 fibre totals are summed in Float64, so a split that sums
+    # exactly to a representable total is accepted and recovered.
+    for (T, big) in ((Float32, 16_777_216), (Float16, 2048))
+        three = AgePartition([0, 5, 10])
+        whole = AgePartition([0])
+        cmT = ContactMatrix(fill(T(2), 1, 1), whole, T[big + 2])
+        split = T[big, 1, 1]
+        refined = refine(cmT, three, split)
+        @test eltype(population(refined)) == T
+        @test population(refined ↓ PartitionMap(three, whole, [1, 1, 1])) == T[big + 2]
+    end
+end
+
+
 @testset "a compiled ReverseDiff tape gives the gradient at the point it is run at" begin
     SR = ContACT._spectral_radius
     X = [2.0 1.0 0.5; 0.3 3.0 1.0; 0.7 0.2 1.5]

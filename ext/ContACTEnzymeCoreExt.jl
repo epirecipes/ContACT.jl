@@ -13,6 +13,7 @@ const SpectralRadius = Const{typeof(ContACT._spectral_radius)}
 # Reading the groups out of a Catlab `FinFunction` is index bookkeeping with no
 # derivative. Enzyme cannot see this through Catlab's internals on its own.
 EnzymeRules.inactive(::typeof(ContACT._injection_values), args...) = nothing
+EnzymeRules.inactive(::typeof(ContACT._refinement_map), args...) = nothing
 
 # A root found by iteration, whose derivative a Newton step supplies.
 EnzymeRules.inactive(::typeof(ContACT._without_derivative), args...) = nothing

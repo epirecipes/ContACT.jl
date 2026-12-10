@@ -202,6 +202,16 @@ theorem ContactObj.cod_eq_push {A B : ContactObj} (φ : A ⟶ B) : B = A.push φ
     ContactObj.mk n (coarsenPop A.pop φ.val) (coarsenTotal A.counts φ.val)
   rw [hp, hc]
 
+/-- Pushing a contact structure forward along `f` and then `g` is pushing it forward
+    along `g ∘ f`: the `map_comp` law of `pushforward`, on objects. -/
+theorem ContactObj.push_comp (A : ContactObj) {m l : ℕ} (f : Fin A.n → Fin m)
+    (g : Fin m → Fin l) : (A.push f).push g = A.push (g ∘ f) := by
+  show ContactObj.mk l _ _ = ContactObj.mk l _ _
+  rw [coarsen_functorial A.counts f g]
+  congr 1
+  funext K
+  exact coarsenPop_comp A.pop f g K
+
 
 /-- The category instance on `ContactObj` is Mathlib's `categoryOfElements`. -/
 example : (inferInstance : Category ContactObj) = categoryOfElements pushforward := by

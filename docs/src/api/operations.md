@@ -46,6 +46,18 @@ coarsen
 refine
 ```
 
+## Coarse Partitions for Survey Construction
+
+```@docs
+MappedPartition
+mapped_partition
+mapped_partition_map
+partition_map
+agrees_on
+validate_assignment
+same_assignment
+```
+
 ## Activity Refinement
 
 ```@docs
@@ -146,7 +158,8 @@ to them.
 The naturality and functoriality laws on this page are exact in real arithmetic, and
 most are machine-checked in Lean — the README's proofs table lists which. In floating
 point the two routes reach the same quantity through different orders of
-multiplication and division, so their entries agree to about 15 significant digits
+multiplication and division, so their entries agree to about the input's floating-point precision (15 significant
+digits in `Float64`)
 rather than bit for bit. Julia's `≈` is much looser than that, accepting a relative
 difference of roughly 8 significant digits, which is why these laws are written with
 `≈` and why a discrepancy anywhere near that tolerance indicates a bug rather than

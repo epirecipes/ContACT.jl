@@ -90,23 +90,27 @@ function reinterpret_units(cm::ContactMatrix, target::UnitSemantics)
 
     if row_exp != 0
         for i in 1:n
-            pop[i] == 0 && !all(iszero, @view M[i, :]) && throw(ArgumentError(
+            _iszero_value(pop[i]) && !all(_iszero_value, @view M[i, :]) && throw(ArgumentError(
                 "cannot reinterpret row $i: zero population with nonzero contacts"))
         end
     end
     if col_exp != 0
         for j in 1:n
-            pop[j] == 0 && !all(iszero, @view M[:, j]) && throw(ArgumentError(
+            _iszero_value(pop[j]) && !all(_iszero_value, @view M[:, j]) && throw(ArgumentError(
                 "cannot reinterpret column $j: zero population with nonzero contacts"))
         end
     end
 
-    R = zeros(Float64, n, n)
+    # `float` lets an integer population take a negative power, and passes AD number
+    # types such as ForwardDiff's `Dual` through, so the array takes its element type
+    # from the inputs.
+    R = zeros(promote_type(eltype(M), typeof(float(one(eltype(pop))))), n, n)
     for j in 1:n
-        (pop[j] == 0 && col_exp != 0) && continue   # column is zero; leave it zero
+        (_iszero_value(pop[j]) && col_exp != 0) && continue   # column is zero; leave it zero
         for i in 1:n
-            (pop[i] == 0 && row_exp != 0) && continue
-            R[i, j] = M[i, j] * Float64(pop[i])^row_exp * Float64(pop[j])^col_exp
+            (_iszero_value(pop[i]) && row_exp != 0) && continue
+            R[i, j] = M[i, j] * _unit_power(float(pop[i]), row_exp) *
+                      _unit_power(float(pop[j]), col_exp)
         end
     end
     ContactMatrix(R, cm.partition, pop, target)
@@ -124,7 +128,8 @@ end
 # The law is an equality of contact matrices, but it is written with `≈`, and the
 # docstrings of the morphisms that rely on it follow suit, for two reasons. The two
 # routes multiply and divide by the populations in a different order, so their
-# entries agree to about 15 significant digits rather than bit for bit — close
+# entries agree to about the input's floating-point precision (15 significant
+# digits in `Float64`) rather than bit for bit — close
 # enough that `==` on the numbers is false more often than true, but well inside
 # `≈`'s default relative tolerance of `sqrt(eps())`, which is roughly 8 significant
 # digits. A discrepancy anywhere near that tolerance is a bug, not rounding. And

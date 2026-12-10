@@ -130,13 +130,30 @@ These derivatives are tested on every backend listed above:
 | `total_final_size_bounds` | the next-generation matrix and the population fractions |
 | `epidemic_uncertainty` | `transmissibility` |
 | `basic_reproduction_number` of `↔(cm)` | the entries of the contact matrix `cm` |
+| `coarsen` (`↓`), in `MeanContacts` and `ContactCounts` | the entries of the contact matrix, and its population, including a population that reaches zero from above while its group's contact column stays zero |
+| `refine` (`↑`), in `MeanContacts` and `ContactCounts` | the entries of the coarse matrix, and the split of the fine population |
+| `transport_population`, in all three representations | the target population, including at the source population itself |
 
-The last row differentiates through building the `ContactMatrix`. With Enzyme this needs
-runtime activity, because the `ContactMatrix` holds fixed data, its partition and
-population, next to the entries being differentiated. Use
+The last four rows differentiate through building the `ContactMatrix`. With Enzyme
+this needs runtime activity when the partition holds floating-point data, such as an
+`AgePartition`'s age limits or a `CategoricalPartition` with numeric levels, because the
+`ContactMatrix` keeps that fixed data next to the values being differentiated.
+Coarsening over a `CategoricalPartition` with string levels needs no setting. Use
 `Enzyme.set_runtime_activity(Enzyme.Reverse)` (or `Enzyme.Forward`) as the mode, for
 example `AutoEnzyme(mode=Enzyme.set_runtime_activity(Enzyme.Reverse))` with
 DifferentiationInterface. The other rows need no setting.
+
+A compiled ReverseDiff tape through these operations is valid only while the same groups
+have zero population as when the tape was recorded. The tape replays the branch it
+recorded. Through `coarsen`, the fine groups of a coarse group that was empty then get a
+zero derivative. A matrix not in `MeanContacts` is converted first, so the same applies
+to a fine group that was empty then, even when its coarse group was not.
+
+At a population of exactly zero, `coarsen` takes its empty-group branch, which gives the
+group a weight of zero. That is the one-sided derivative only when the group's contact
+column is held at zero as its population reaches zero. If the column vanishes together
+with the population, as in a one-group matrix `M = [t;;]` with population `[t]`, the
+coarsened value is `t` for `t > 0` with right derivative 1, but AD returns 0 at `t = 0`.
 
 R₀ and the type-reproduction number are spectral radii of a next-generation matrix
 `K`, not of the contact matrix. The spectral radius `ρ` of the contact matrix in the

@@ -66,7 +66,8 @@ Four laws hold, stated here on matrix entries:
     totals        M'[i,j]·N'_j == M[i,j]·N_j
 
 All four are exact in real arithmetic. In floating point the last three agree to
-about 15 significant digits, so tests assert them with `≈`. The identity law is
+about the input's floating-point precision (15 significant
+digits in `Float64`), so tests assert them with `≈`. The identity law is
 bitwise exact: a group whose population does not change has its column copied rather
 than rescaled, since `M·N/N` can round away from `M`. Transporting onto `cm`'s own
 population returns an equal matrix, provided that population is strictly positive —
@@ -106,18 +107,36 @@ function transport_population(cm::ContactMatrix, target_population::AbstractVect
     n = n_groups(cm)
     length(target_population) == n || throw(DimensionMismatch(
         "target population length $(length(target_population)) does not match partition with $n groups"))
-    N′ = Float64.(collect(target_population))
-    all(>(0), N′) || throw(ArgumentError(
+    # Integer populations become floats; floats, rationals and AD number types keep
+    # their type.
+    N′ = collect(_accumulation_type(eltype(target_population)), target_population)
+    all(_ispositive_value, N′) || throw(ArgumentError(
         "transport_population requires a strictly positive target population " *
         "(got a non-positive entry); use reproject for target populations with " *
         "empty groups"))
 
     # An unchanged population scales nothing, so short-circuit rather than send the
-    # matrix through a representation round trip, which would round in each
-    # direction. Rebuild rather than return `cm`: every operation here hands back
-    # arrays independent of its input.
-    N′ == population(cm) &&
-        return ContactMatrix(matrix(cm), cm.partition, population(cm), cm.semantics)
+    # matrix through a representation round trip, which would round in each direction.
+    # The short circuit is the transport formula itself, in `cm`'s representation:
+    # holding total contacts fixed, `R'[i,j] = R[i,j]·(N_i/N′_i)^a·(N_j/N′_j)^b` with
+    # `(a, b)` its population exponents. Every ratio is exactly 1.0 here, so the
+    # entries are bitwise `cm`'s, and an AD backend still sees how they depend on `N′`;
+    # returning `matrix(cm)` would give a zero derivative at this point.
+    # It also rebuilds rather than return `cm`: every operation here hands back arrays
+    # independent of its input.
+    # An integer matrix with an integer target is copied instead: the ratio is a float,
+    # so the formula would round entries beyond 2^53, and no AD backend differentiates
+    # integers, so no derivative is lost.
+    if eltype(matrix(cm)) <: Integer && eltype(target_population) <: Integer &&
+       target_population == population(cm)
+        return ContactMatrix(copy(matrix(cm)), cm.partition, copy(population(cm)), cm.semantics)
+    end
+    if map(_primal_values, N′) == map(_primal_values, population(cm))
+        a, b = population_exponents(cm.semantics)
+        r = population(cm) ./ N′
+        R = matrix(cm) .* _unit_power.(r, a) .* _unit_power.(permutedims(r), b)
+        return ContactMatrix(R, cm.partition, N′, cm.semantics)
+    end
 
     _via(MeanContacts(), c -> _transport_population_mean(c, N′), cm)
 end
@@ -126,7 +145,7 @@ end
 # `transport_population` rather than this: applying it directly to another
 # representation is the error `_via` exists to prevent, and the target population
 # arrives already validated.
-_transport_population_mean(cm::ContactMatrix, target_population::Vector{Float64}) =
+_transport_population_mean(cm::ContactMatrix, target_population::AbstractVector{<:Real}) =
     ContactMatrix(_transport_at(matrix(cm), population(cm), target_population),
                   cm.partition, target_population, cm.semantics)
 
@@ -142,17 +161,19 @@ function _transport_at(M::AbstractMatrix{<:Real}, source_pop::AbstractVector{<:R
     # it rescales, so a zero-population group with a zero column but a nonzero row
     # passes here and still fails a conversion to `PerCapitaRate`.
     for j in 1:n
-        source_pop[j] == 0 && !all(iszero, @view M[:, j]) && throw(ArgumentError(
+        _iszero_value(source_pop[j]) && !all(_iszero_value, @view M[:, j]) && throw(ArgumentError(
             "cannot transport column $j: zero population with nonzero contacts"))
     end
 
-    M_t = zeros(Float64, n, n)
+    M_t = zeros(promote_type(eltype(M), typeof(one(eltype(source_pop)) / one(eltype(target_pop)))), n, n)
     for j in 1:n
-        if source_pop[j] == target_pop[j]
-            # Copy rather than multiply and divide by the same number, which is
-            # not the identity in floating point.
+        if _primal_values(source_pop[j]) == _primal_values(target_pop[j])
+            # Multiply by the ratio, which is exactly 1.0 here, rather than multiply and
+            # divide by the same number, which is not the identity in floating point.
+            # The ratio keeps the derivative with respect to the target population.
+            ratio = source_pop[j] / target_pop[j]
             for i in 1:n
-                M_t[i, j] = M[i, j]
+                M_t[i, j] = M[i, j] * ratio
             end
         else
             for i in 1:n

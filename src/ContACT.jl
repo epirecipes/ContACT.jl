@@ -26,6 +26,8 @@ export compute_matrix, compute_source_stratified_matrix,
 
 # Coarsening & refinement
 export coarsen, refine, PartitionMap, AgeMap
+export MappedPartition, mapped_partition, mapped_partition_map, partition_map, same_assignment,
+       validate_assignment, agrees_on
 export ActivityRefinement, ActivityMixingKernel,
        AssortativeMixing, DisassortativeMixing, ProportionateMixing,
        activity_partition, activity_mixing_plan, activity_refine,
@@ -87,6 +89,7 @@ include("unit_semantics.jl")
 include("survey.jl")
 include("functor.jl")
 include("coarsening.jl")
+include("mapped_partition.jl")
 include("source_stratified.jl")
 include("constrained_lift.jl")
 include("refinement.jl")

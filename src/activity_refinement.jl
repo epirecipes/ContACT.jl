@@ -382,7 +382,7 @@ function _activity_source_means(survey::ContactSurvey, base_partition::AbstractP
         end
     end
 
-    part_id_to_idx = Dict(id => i for (i, id) in enumerate(survey.participants.part_id))
+    part_id_to_idx = _participant_index(survey)
     for row in eachrow(survey.contacts)
         participant_idx = get(part_id_to_idx, row.part_id, nothing)
         participant_idx === nothing && continue

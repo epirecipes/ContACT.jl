@@ -85,7 +85,8 @@ Satisfies functoriality (proven in Lean):
     `matrix(cm ↓ (g ∘ f)) ≈ matrix((cm ↓ f) ↓ g)`
 
 Exact in real arithmetic; in floating point the one-step and two-step routes group
-the population weights differently and so agree to about 15 significant digits.
+the population weights differently and so agree to about the input's floating-point precision (15 significant
+digits in `Float64`).
 
 # Example
 ```julia
@@ -236,7 +237,8 @@ Satisfies functoriality (proven in Lean):
     `coarsen(cm, g ∘ f) ≈ coarsen(coarsen(cm, f), g)`
 
 Exact in real arithmetic; in floating point the one-step and two-step routes group
-the population weights differently and so agree to about 15 significant digits.
+the population weights differently and so agree to about the input's floating-point precision (15 significant
+digits in `Float64`).
 
 # Example
 ```julia
@@ -270,7 +272,8 @@ The arrow denotes bidirectional balance:
     `matrix(↔(cm))[i,j] * N[j] ≈ matrix(↔(cm))[j,i] * N[i]`
 
 Exact in real arithmetic; in floating point the two sides divide by different
-populations and so agree to about 15 significant digits.
+populations and so agree to about the input's floating-point precision (15 significant
+digits in `Float64`).
 
 This is a prefix operator alias for `symmetrise(cm)`.
 
