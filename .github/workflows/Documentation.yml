@@ -38,8 +38,16 @@ jobs:
             using Pkg
             Pkg.develop(PackageSpec(path=pwd()))
             Pkg.instantiate()'
+      # The Reconnect survey files from Zenodo record 17339866, which the Reconnect vignette
+      # downloads. A published record's files never change, so the key is fixed.
+      - name: Cache Reconnect survey data
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/reconnect-data
+          key: reconnect-zenodo-17339866-v1
       - name: Build and deploy docs
         env:
+          CONTACT_RECONNECT_DATA: ${{ runner.temp }}/reconnect-data
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DOCUMENTER_KEY: ${{ secrets.DOCUMENTER_KEY }}
         run: julia --project=docs docs/make.jl
