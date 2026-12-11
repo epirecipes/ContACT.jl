@@ -49,4 +49,13 @@ jobs:
           arch: ${{ matrix.arch }}
       - uses: julia-actions/cache@v2
       - uses: julia-actions/julia-buildpkg@v1
+      # The Reconnect survey files from Zenodo record 17339866, which the test suite
+      # downloads. A published record's files never change, so the key is fixed.
+      - name: Cache Reconnect survey data
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/reconnect-data
+          key: reconnect-zenodo-17339866-v1
       - uses: julia-actions/julia-runtest@v1
+        env:
+          CONTACT_RECONNECT_DATA: ${{ runner.temp }}/reconnect-data

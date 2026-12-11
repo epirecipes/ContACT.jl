@@ -4181,7 +4181,10 @@ using Downloads: download
 
     # Download Reconnect data from Zenodo
     zenodo_base = "https://zenodo.org/records/17339866/files"
-    data_dir = mktempdir()
+    # CONTACT_RECONNECT_DATA names a directory that keeps the files between runs; CI
+    # restores it from a cache. Without it, the files go to a fresh temporary directory.
+    data_dir = get(ENV, "CONTACT_RECONNECT_DATA", "")
+    data_dir = isempty(data_dir) ? mktempdir() : mkpath(data_dir)
 
     filenames = [
         "reconnect_participant_common.csv",
@@ -4192,7 +4195,19 @@ using Downloads: download
     ]
     for f in filenames
         dest = joinpath(data_dir, f)
-        isfile(dest) || download("$zenodo_base/$f", dest)
+        isfile(dest) && continue
+        # Up to three attempts, 5 s and then 10 s apart, since Zenodo sometimes stalls.
+        # Each downloads to a temporary name first, so an interrupted download never
+        # leaves a partial file that a later run would take as complete.
+        for attempt in 1:3
+            try
+                mv(download("$zenodo_base/$f", dest * ".part"), dest)
+                break
+            catch
+                attempt == 3 && rethrow()
+                sleep(5 * attempt)
+            end
+        end
     end
 
     # Load and join data
