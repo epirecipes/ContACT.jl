@@ -92,14 +92,27 @@ AgeMap(domain::AgePartition, codomain::AgePartition, assignments::AbstractVector
 """
     PartitionMap(fine::IntervalPartition, coarse::IntervalPartition)
 
-Automatically construct a partition map from compatible interval partitions
-where coarse limits are a subset of fine limits.
+Construct the partition map between two interval partitions that cover the same
+range, so that each fine interval lies inside exactly one coarse interval. The
+coarse limits must be a subset of the fine limits, and both partitions must start at
+the same limit. The last interval of each partition has no upper end.
+
+A coarse partition that starts above the fine one is rejected: the fine intervals
+below its first limit lie in no coarse interval. To merge them into the first coarse
+group anyway, pass the assignments explicitly, for example
+`PartitionMap(AgePartition([0, 5, 18]), AgePartition([5, 18]), [1, 1, 2])`. The
+coarse labels then no longer describe the ages in each group; see
+[`mapped_partition`](@ref).
 """
 function PartitionMap{D}(fine::IntervalPartition{D}, coarse::IntervalPartition{D}) where {D}
     fine_lims = age_limits(fine)
     coarse_lims = age_limits(coarse)
     all(l ∈ fine_lims for l in coarse_lims) || throw(ArgumentError(
         "coarse interval limits must be a subset of fine interval limits"))
+    first(coarse_lims) == first(fine_lims) || throw(ArgumentError(
+        "coarse partition starts at $(first(coarse_lims)) but the fine partition starts at " *
+        "$(first(fine_lims)): the fine intervals below $(first(coarse_lims)) lie in no " *
+        "coarse interval. Pass the assignments explicitly to merge them into a coarse group"))
 
     assignments = Int[]
     coarse_idx = 1

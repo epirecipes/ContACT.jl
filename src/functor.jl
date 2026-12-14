@@ -40,10 +40,13 @@ participants there must have `N_j = 0`.
 This condition is sufficient for every survey, provided the coarse partition agrees
 with `f`: every record's coarse group is the image under `f` of its fine group, and a
 record is dropped at one partition exactly when it is dropped at the other.
-`PartitionMap` does not check this. An interval map whose coarse partition starts above
-the fine one, a projection that marginalises a factor with missing values, and a
-categorical merge whose coarse levels never appear in the data all break it, and the
-two routes then differ even with `population=nothing`. `mapped_partition(f)` builds a
+The partition map inferred from two interval partitions agrees whenever both read the
+same survey columns: it requires the coarse limits to be a subset of the fine ones and
+both partitions to start at the same limit. Explicit maps are not checked. An explicit interval map that sends fine groups
+below the coarse partition's first limit into a coarse group, a projection that
+marginalises a factor with missing values, and a categorical merge whose coarse levels
+never appear in the data all break it, and the two routes then differ even with
+`population=nothing`. `mapped_partition(f)` builds a
 coarse partition that agrees by construction, and `agrees_on(survey, f)` and
 `validate_assignment(survey, f)` check an independently built one. The condition is expected to be
 required for agreement for arbitrary contact-count data, but that is not proved. A

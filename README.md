@@ -224,11 +224,14 @@ sufficiency of the condition is proved in `proofs/ContACTProofs/Survey.lean`.
 
 These results assume the coarse partition **agrees with the map**: every record's
 coarse group is the image under `f` of its fine group, and a record is dropped at one
-partition exactly when it is dropped at the other. `PartitionMap` does not check this,
-and three kinds of map the package accepts break it, making the two routes differ even
-with `population=nothing`:
+partition exactly when it is dropped at the other. The map inferred from two interval
+partitions agrees whenever both read the same survey columns, because it requires the
+coarse limits to be a subset of the fine ones and both partitions to start at the same
+limit. Explicit maps are not checked, and three kinds the package accepts break it, making the two routes differ
+even with `population=nothing`:
 
-- an interval map whose coarse partition starts above the fine one;
+- an explicit interval map that sends ages below the coarse partition's first limit
+  into a coarse group;
 - a projection that marginalises a factor with missing values;
 - a categorical merge whose coarse levels never appear in the raw data.
 
