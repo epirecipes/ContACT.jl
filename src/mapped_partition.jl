@@ -83,10 +83,10 @@ gives a partition `==` to building in one.
 A matrix built at the result is not at `f.codomain`'s partition. To coarsen a matrix
 built at `f.domain` onto the result, use `mapped_partition_map(f)`.
 
-The labels describe the coarse groups only as far as `f` does. An interval map whose
-coarse partition starts above the fine one sends the lowest fine groups into the first
-coarse group, so with `PartitionMap(AgePartition([0, 5, 18]), AgePartition([5, 18]))`
-the group labelled `[5,18)` also holds ages 0 to 4. Pass `labels` to relabel.
+The labels describe the coarse groups only as far as `f` does. An explicit interval
+map can send fine groups below the coarse partition's first limit into a coarse group,
+so with `PartitionMap(AgePartition([0, 5, 18]), AgePartition([5, 18]), [1, 1, 2])` the
+group labelled `[5,18)` also holds ages 0 to 4. Pass `labels` to relabel.
 
 # Example
 ```julia

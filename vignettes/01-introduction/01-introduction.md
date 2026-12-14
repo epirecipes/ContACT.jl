@@ -232,11 +232,20 @@ total contacts are summed over the fibres of $f$ and the result divided
 by the coarse population, so total contacts are preserved.
 
 For interval partitions such as age, the coarse partition must have
-limits that are a **subset** of the fine partition’s limits, so that every
-fine bin sits inside exactly one coarse bin.
+limits that are a **subset** of the fine partition’s limits and must
+**start at the same age**, so that every fine bin sits inside exactly one
+coarse bin.
+
+To merge bands that no coarse band contains, such as ages 0 to 4 into a
+coarse group that starts at 5, pass the assignments explicitly with
+`PartitionMap(fine, coarse, assignments)`. The coarse labels then no
+longer describe the ages in each group. If you also build a matrix at the
+coarse partition directly from the same survey,
+`validate_assignment(survey, f)` checks that both routes assign and drop
+the same records.
 
 ``` julia
-# Coarsen to broader groups (limits must be a subset of the fine partition)
+# Coarsen to broader groups (a subset of the fine limits, starting at the same age)
 coarse = AgePartition([0, 15, 45, 65])
 cm_coarse = cm ↓ coarse
 

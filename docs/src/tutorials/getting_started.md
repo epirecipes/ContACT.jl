@@ -152,7 +152,8 @@ nothing # hide
 
 Coarsening pushes total contacts forward along the fibres of a partition map and
 divides by the coarse population. For interval partitions such as age, the coarse
-limits must be a subset of the fine limits:
+limits must be a subset of the fine limits, and both partitions must start at the same
+age, so that every fine band lies inside exactly one coarse band:
 
 ```@example tutorial
 coarse = AgePartition([0, 15, 45, 65])
@@ -162,6 +163,13 @@ println("Coarsened: $(n_groups(cm_coarse)) groups")
 println("Labels: $(age_labels(cm_coarse))")
 round.(matrix(cm_coarse); digits=2)
 ```
+
+To merge bands that no coarse band contains, such as ages 0 to 4 into a coarse group
+that starts at 5, pass the assignments explicitly with
+`PartitionMap(fine, coarse, assignments)`. The coarse labels then no longer describe
+the ages in each group. If you also build a matrix at the coarse partition directly
+from the same survey, `validate_assignment(survey, f)` checks that both routes assign
+and drop the same records.
 
 ### Functoriality
 

@@ -774,17 +774,18 @@ end
 @testset "▷ then ↓ needs a coarse partition that agrees with the map" begin
     # The calibration results (proofs/ContACTProofs/Survey.lean) assume each record's
     # coarse group is the image under the map of its fine group, and that the same
-    # records are dropped at both partitions. PartitionMap does not check this. In each
-    # case below it fails, and the two routes differ even with population=nothing.
+    # records are dropped at both partitions. An explicit PartitionMap is not checked
+    # for this. In each case below it fails, and the two routes differ even with
+    # population=nothing.
     quiet(f) = @test_logs min_level=Base.CoreLogging.Error f()
 
-    # an interval map whose coarse partition starts above the fine one: ages in [0, 5)
-    # map to the first coarse group but are dropped by the direct coarse build
+    # an explicit interval map that sends ages in [0, 5) to the coarse group [5, 18),
+    # which the direct coarse build drops; the inferred map rejects this pair
     s1 = ContactSurvey(DataFrame(part_id=[1, 2], part_age=[2.0, 30.0]),
                        DataFrame(part_id=[1, 2], cnt_age=[2.0, 30.0]))
     fine1 = AgePartition([0, 5, 18]); coarse1 = AgePartition([5, 18])
-    f1 = PartitionMap(fine1, coarse1)
-    @test collect(f1.mapping) == [1, 1, 2]
+    @test_throws ArgumentError PartitionMap(fine1, coarse1)
+    f1 = PartitionMap(fine1, coarse1, [1, 1, 2])
     via1 = compute_matrix(s1, fine1) ↓ f1
     direct1 = quiet(() -> compute_matrix(s1, coarse1))
     @test matrix(via1) == [1.0 0.0; 0.0 1.0]
@@ -828,7 +829,7 @@ end
     # partition derived with mapped_partition gives the same matrix as ▷ then ↓.
     s1 = ContactSurvey(DataFrame(part_id=[1, 2], part_age=[2.0, 30.0]),
                        DataFrame(part_id=[1, 2], cnt_age=[2.0, 30.0]))
-    f1 = PartitionMap(AgePartition([0, 5, 18]), AgePartition([5, 18]))
+    f1 = PartitionMap(AgePartition([0, 5, 18]), AgePartition([5, 18]), [1, 1, 2])
 
     s2 = ContactSurvey(
         DataFrame(part_id=[1, 2], part_age=[10.0, 30.0],
@@ -3442,6 +3443,38 @@ end
                                                reciprocal.partition,
                                                population(reciprocal))
     @test matrix(intervention) ≈ matrix(reciprocal)
+end
+
+@testset "inferred interval maps cover the same range" begin
+    # Accepted: the coarse limits are a subset of the fine ones and both start at the
+    # same limit. The last interval has no upper end, so the fine groups above the last
+    # coarse limit go to the last coarse group.
+    @test collect(PartitionMap(AgePartition([0, 5, 18, 65]), AgePartition([0, 18])).mapping) ==
+          [1, 1, 2, 2]
+    @test collect(AgeMap(AgePartition([5, 18, 65]), AgePartition([5])).mapping) == [1, 1, 1]
+
+    # Rejected: the coarse partition starts above the fine one, so the fine groups below
+    # its first limit lie in no coarse interval.
+    fine = AgePartition([0, 5, 18, 65])
+    for coarse in (AgePartition([5, 18]), AgePartition([18, 65]), AgePartition([65]))
+        err = try PartitionMap(fine, coarse); nothing catch e; e end
+        @test err isa ArgumentError
+        @test occursin("starts at", err.msg)
+        @test_throws ArgumentError AgeMap(fine, coarse)
+    end
+
+    # Rejected as before: a coarse limit that cuts through a fine interval.
+    @test_throws ArgumentError PartitionMap(AgePartition([0, 15, 20]), AgePartition([0, 18]))
+
+    # ↓ onto a partition infers the map, so it rejects the same pairs.
+    cm = ContactMatrix([2.0 1.0 0.5; 1.0 3.0 1.0; 0.5 1.0 1.5], AgePartition([0, 5, 18]),
+                       [100.0, 300.0, 500.0])
+    @test_throws ArgumentError cm ↓ AgePartition([5, 18])
+    @test n_groups(cm ↓ AgePartition([0, 18])) == 2
+
+    # An explicit map still merges the lowest fine groups into the first coarse group.
+    explicit = cm ↓ PartitionMap(AgePartition([0, 5, 18]), AgePartition([5, 18]), [1, 1, 2])
+    @test population(explicit) == [400.0, 500.0]
 end
 
 @testset "SEP metrics" begin
