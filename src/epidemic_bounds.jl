@@ -535,30 +535,30 @@ function epidemic_uncertainty(matrices::AbstractVector{<:ContactMatrix};
                               transmissibility::Real=1, recovery_rate::Real=1)
     isempty(matrices) && throw(ArgumentError("matrices must be non-empty"))
 
-    r0_lo, fs_lo = _r0_and_total_final_size(first(matrices), transmissibility, recovery_rate)
-    r0_hi, fs_hi = r0_lo, fs_lo
-    for cm in Iterators.drop(matrices, 1)
-        r0, fs = _r0_and_total_final_size(cm, transmissibility, recovery_rate)
+    # R₀ and the final size are ranged in separate loops, each over a function that
+    # returns one number.
+    r0_lo = r0_hi = _r0_of(matrices[begin], transmissibility, recovery_rate)
+    for k in firstindex(matrices)+1:lastindex(matrices)
+        r0 = _r0_of(matrices[k], transmissibility, recovery_rate)
         r0_lo, r0_hi = min(r0_lo, r0), max(r0_hi, r0)
+    end
+    fs_lo = fs_hi = _total_final_size_of(matrices[begin], transmissibility, recovery_rate)
+    for k in firstindex(matrices)+1:lastindex(matrices)
+        fs = _total_final_size_of(matrices[k], transmissibility, recovery_rate)
         fs_lo, fs_hi = min(fs_lo, fs), max(fs_hi, fs)
     end
 
     (r0=EpidemicBounds(r0_lo, r0_hi), final_size=EpidemicBounds(fs_lo, fs_hi))
 end
 
-# R₀ and the total final size Σᵢ πᵢτᵢ of one contact matrix. Each is computed by its
-# own function, which builds its own next-generation matrix.
-function _r0_and_total_final_size(cm::ContactMatrix, transmissibility::Real, recovery_rate::Real)
-    (_r0_of(cm, transmissibility, recovery_rate),
-     _total_final_size_of(cm, transmissibility, recovery_rate))
-end
-
+# R₀ of one contact matrix.
 function _r0_of(cm::ContactMatrix, transmissibility::Real, recovery_rate::Real)
     K_contact = next_generation_matrix(cm;
         transmissibility=transmissibility, recovery_rate=recovery_rate)
     _spectral_radius(Matrix(transpose(K_contact)))
 end
 
+# The total final size Σᵢ πᵢτᵢ of one contact matrix.
 function _total_final_size_of(cm::ContactMatrix, transmissibility::Real, recovery_rate::Real)
     K_contact = next_generation_matrix(cm;
         transmissibility=transmissibility, recovery_rate=recovery_rate)
