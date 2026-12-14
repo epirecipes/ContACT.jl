@@ -546,12 +546,24 @@ function epidemic_uncertainty(matrices::AbstractVector{<:ContactMatrix};
     (r0=EpidemicBounds(r0_lo, r0_hi), final_size=EpidemicBounds(fs_lo, fs_hi))
 end
 
-# R₀ and the total final size Σᵢ πᵢτᵢ of one contact matrix.
+# R₀ and the total final size Σᵢ πᵢτᵢ of one contact matrix. Each is computed by its
+# own function, which builds its own next-generation matrix.
 function _r0_and_total_final_size(cm::ContactMatrix, transmissibility::Real, recovery_rate::Real)
+    (_r0_of(cm, transmissibility, recovery_rate),
+     _total_final_size_of(cm, transmissibility, recovery_rate))
+end
+
+function _r0_of(cm::ContactMatrix, transmissibility::Real, recovery_rate::Real)
+    K_contact = next_generation_matrix(cm;
+        transmissibility=transmissibility, recovery_rate=recovery_rate)
+    _spectral_radius(Matrix(transpose(K_contact)))
+end
+
+function _total_final_size_of(cm::ContactMatrix, transmissibility::Real, recovery_rate::Real)
     K_contact = next_generation_matrix(cm;
         transmissibility=transmissibility, recovery_rate=recovery_rate)
     K_paper = Matrix(transpose(K_contact))
     pop = population(cm)
     π = pop ./ sum(pop)
-    _spectral_radius(K_paper), sum(π .* solve_final_size_vector(K_paper, π))
+    sum(π .* solve_final_size_vector(K_paper, π))
 end
