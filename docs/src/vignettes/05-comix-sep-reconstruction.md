@@ -17,9 +17,10 @@ The reconstruction can be understood categorically:
    product partition `age × SEP × education`.
 2. **The base matrix** over age provides a reciprocal constraint: total
    contacts between age groups must be balanced.
-3. **Reconstruction** is an assumption-driven *section* of the coarsening
-   morphism `age × SEP × edu → age`. It is not a unique inverse — a family of
-   valid reconstructions exists, parameterized by within-block assortativity.
+3. **Reconstruction** is an assumption-driven lift along the coarsening
+   morphism `age × SEP × edu → age`, constrained to keep the observed
+   marginals. It is not unique — a family of valid reconstructions exists,
+   parameterized by within-block assortativity.
 4. **Feasible sampling** explores this family by varying q-parameters and
    rejecting non-positive solutions.
 
