@@ -24,6 +24,45 @@ struct ConstrainedGeneralizedLift{P<:AbstractPartition,I<:SourceStratifiedContac
     intermediate::I
     source_map::PartitionMap
     structural_zeros::Vector{Bool}
+
+    # Every construction path, including a positional call, runs these checks. The
+    # mask is copied, so later changes to the caller's vector do not reach the lift.
+    function ConstrainedGeneralizedLift{P,I}(
+        full_partition::P,
+        intermediate::I,
+        source_map::PartitionMap,
+        structural_zeros::AbstractVector,
+    ) where {P<:AbstractPartition,I<:SourceStratifiedContactMatrix}
+        same_partition(full_partition, source_partition(intermediate)) || throw(ArgumentError(
+            "full partition must match the intermediate source partition"))
+        same_partition(source_map.domain, full_partition) || throw(ArgumentError(
+            "source_map domain must match the full partition"))
+        same_partition(source_map.codomain, target_partition(intermediate)) || throw(ArgumentError(
+            "source_map codomain must match the intermediate target partition"))
+
+        mask = Bool.(structural_zeros)
+        length(mask) == n_groups(full_partition) || throw(DimensionMismatch(
+            "structural_zeros length $(length(mask)) does not match full partition groups $(n_groups(full_partition))"))
+
+        counts = source_total_contacts(intermediate)
+        for source in eachindex(mask)
+            if mask[source] && !all(iszero, counts[:, source])
+                throw(ArgumentError(
+                    "structural-zero source group $source has nonzero intermediate contacts"))
+            end
+        end
+
+        new{P,I}(full_partition, intermediate, source_map, mask)
+    end
+end
+
+function ConstrainedGeneralizedLift(
+    full_partition::P,
+    intermediate::I,
+    source_map::PartitionMap,
+    structural_zeros::AbstractVector,
+) where {P<:AbstractPartition,I<:SourceStratifiedContactMatrix}
+    ConstrainedGeneralizedLift{P,I}(full_partition, intermediate, source_map, structural_zeros)
 end
 
 function ConstrainedGeneralizedLift(
@@ -32,30 +71,7 @@ function ConstrainedGeneralizedLift(
     source_map::PartitionMap=PartitionMap(full_partition, target_partition(intermediate)),
     structural_zeros=nothing,
 ) where {P<:AbstractPartition,I<:SourceStratifiedContactMatrix}
-    same_partition(full_partition, source_partition(intermediate)) || throw(ArgumentError(
-        "full partition must match the intermediate source partition"))
-    same_partition(source_map.domain, full_partition) || throw(ArgumentError(
-        "source_map domain must match the full partition"))
-    same_partition(source_map.codomain, target_partition(intermediate)) || throw(ArgumentError(
-        "source_map codomain must match the intermediate target partition"))
-
-    zeros_mask = if structural_zeros === nothing
-        population(intermediate) .== 0
-    else
-        mask = Bool.(structural_zeros)
-        length(mask) == n_groups(full_partition) || throw(DimensionMismatch(
-            "structural_zeros length $(length(mask)) does not match full partition groups $(n_groups(full_partition))"))
-        mask
-    end
-
-    counts = source_total_contacts(intermediate)
-    for source in eachindex(zeros_mask)
-        if zeros_mask[source] && !all(iszero, counts[:, source])
-            throw(ArgumentError(
-                "structural-zero source group $source has nonzero intermediate contacts"))
-        end
-    end
-
+    zeros_mask = structural_zeros === nothing ? population(intermediate) .== 0 : structural_zeros
     ConstrainedGeneralizedLift{P,I}(full_partition, intermediate, source_map, zeros_mask)
 end
 
