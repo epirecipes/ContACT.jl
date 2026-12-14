@@ -22,7 +22,7 @@ All core operations have Unicode operators (type LaTeX name + TAB in the REPL):
 | `↓` | `\downarrow` | Population-weighted pushforward (coarsening) |
 | `↑` | `\uparrow` | Population-based refinement (section of coarsening) |
 | `⤊` | `\Uuparrow` | Activity refinement / hidden-stratum lift |
-| `⊠` | `\boxtimes` | Generalized product lift |
+| `⊠` | `\boxtimes` | Generalized product lift (section of product coarsening for `GeneralizedLift`) |
 | `▷` | `\triangleright` | Survey-to-matrix construction |
 | `∘` | `\circ` | Partition-map composition |
 | `↔` | `\leftrightarrow` | Reciprocity projection (symmetrisation) |

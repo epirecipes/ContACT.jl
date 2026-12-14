@@ -178,13 +178,14 @@ cm_activity = ↔(cm) ⤊ spec
 Lift a contact matrix to a generalized product partition. Type
 `\\boxtimes<TAB>`.
 
-The boxed product arrow denotes an assumption-driven lift from `P` to `P × Q`. A
-`GeneralizedLift` splits each block of base total contacts by a mixing kernel; the
-constrained lifts split it to match a source-stratified intermediate matrix.
+The boxed product arrow denotes a lift from `P` to `P × Q`, chosen by a mixing
+assumption. A `GeneralizedLift` splits each block of base total contacts by a mixing
+kernel; the constrained lifts split it to match a source-stratified intermediate matrix.
 
 Coarsening the result along the projection `P × Q → P` returns the symmetrised base
 matrix, which is `cm` itself when `cm` is exactly reciprocal, together with `cm`'s
-population. This holds to roundoff in floating point. The constrained lifts reject a
+population. So on a reciprocal base a `GeneralizedLift` is a section of product
+coarsening. This holds to roundoff in floating point. The constrained lifts reject a
 positive base total that the intermediate matrix never observes (see
 [`align_source_stratified_matrix`](@ref)). See [`generalize`](@ref) and [`constrained_generalize`](@ref) for the inputs each lift
 accepts.

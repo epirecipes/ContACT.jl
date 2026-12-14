@@ -71,7 +71,7 @@ partial = compute_source_stratified_matrix(survey, partition, partition × ses)
 | `↓` | `\downarrow` | Coarsening | Population-weighted pushforward |
 | `↑` | `\uparrow` | Population-based refinement | Section of coarsening |
 | `⤊` | `\Uuparrow` | Activity refinement | Hidden-stratum lift |
-| `⊠` | `\boxtimes` | Generalized product lift | Assumption-driven product lift |
+| `⊠` | `\boxtimes` | Generalized product lift | Section of product coarsening (`GeneralizedLift`, reciprocal base); marginal-preserving lift (constrained lifts) |
 | `▷` | `\triangleright` | Survey-to-matrix construction | Normalisation of survey contact counts by participant mass |
 | `∘` | `\circ` | PartitionMap composition | Partition-map composition |
 | `↔` | `\leftrightarrow` | Symmetrisation | Reciprocity projection |
@@ -159,7 +159,9 @@ A `ContactMatrix` bundles:
   coarsening the result recovers the original matrix — but not an inverse, since
   coarsening discards the within-group structure the prior then has to supply
 - **Activity refinement** (via `ActivityRefinement`): assumption-driven lift to a product partition such as age × activity
-- **Generalized lifts** (via `GeneralizedLift`): assumption-driven lifts from a base partition to a product partition such as age × SES, constructed to coarsen back to the base matrix
+- **Generalized lifts** (via `GeneralizedLift`): lifts from a base partition to a product partition such as age × SES. On a reciprocal base matrix each is a section of product
+  coarsening: coarsening the lift along `P × Q → P` returns the base matrix. The mixing
+  kernel chooses which section, so it is an assumption, not something the data identify
 - **Constrained partial-data lifts** (via `SourceStratifiedContactMatrix` and `ConstrainedGeneralizedLift`): reconstruct product matrices constrained by participant-side covariates, coarsening, and reciprocity
 - **Symmetrisation**: idempotent endomorphism preserving reciprocity
 - **Setting composition**: commutative monoid structure (additive)
