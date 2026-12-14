@@ -355,6 +355,43 @@ end
     end
 end
 
+@testset "constrained lift: the positional constructor validates like the keyword one" begin
+    base_partition = AgePartition([0, 18])
+    fine = CategoricalPartition(:grp; levels=["a", "b", "c", "d"])
+    f = PartitionMap(fine, base_partition, [1, 2, 1, 2])
+    A = [2.0 1.0 4.0 2.0;
+         2.0 3.0 1.0 5.0]
+    fine_pop = [4.0, 5.0, 6.0, 15.0]
+    partial = SourceStratifiedContactMatrix(A ./ transpose(fine_pop), base_partition, fine, fine_pop)
+    other = CategoricalPartition(:x; levels=["p", "q"])
+
+    # A Vector{Bool} mask matches the struct's field type, so these calls used to reach
+    # the default constructor and skip every check.
+    @test_throws DimensionMismatch ConstrainedGeneralizedLift(fine, partial, f, [false])
+    @test_throws ArgumentError ConstrainedGeneralizedLift(fine, partial, f, [true, false, false, false])
+    @test_throws ArgumentError ConstrainedGeneralizedLift(base_partition, partial, f, fill(false, 4))
+    @test_throws ArgumentError ConstrainedGeneralizedLift(
+        fine, partial, PartitionMap(fine, other, [1, 2, 1, 2]), fill(false, 4))
+    @test_throws ArgumentError ConstrainedGeneralizedLift(
+        fine, partial, PartitionMap(base_partition, base_partition, [1, 2]), fill(false, 4))
+
+    # A valid positional call gives the same lift as the keyword call, and accepts a
+    # BitVector mask.
+    keyword = ConstrainedGeneralizedLift(partial; source_map=f)
+    for mask in (fill(false, 4), falses(4))
+        positional = ConstrainedGeneralizedLift(fine, partial, f, mask)
+        @test positional isa ConstrainedGeneralizedLift
+        @test structural_zeros(positional) == structural_zeros(keyword)
+        @test source_map(positional) == source_map(keyword)
+    end
+
+    # The lift keeps its own copy of the mask.
+    mask = fill(false, 4)
+    spec = ConstrainedGeneralizedLift(fine, partial, f, mask)
+    mask[1] = true
+    @test structural_zeros(spec) == fill(false, 4)
+end
+
 @testset "Parameterized constrained lift (q-parameters)" begin
     # Setup: 2 age groups × 2 SEP groups
     age = AgePartition([0, 18]; labels=["child", "adult"])
