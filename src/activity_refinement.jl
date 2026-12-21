@@ -205,10 +205,16 @@ participant (per-capita) and row = contactee (extensive); the `N_i` factor
 supplies that missing extensive weight on the row side.
 
 It is also the only member of the family proven to commute with coarsening
-unconditionally, for *any* fibre map, contiguous or not
-(`weightedCoarsen_proportionate` in `proofs/ContACTProofs/Coarsening.lean`).
+unconditionally, for *any* fibre map, contiguous or not, surjective or not
+(`weightedCoarsen_proportionate_nonneg` in `proofs/ContACTProofs/Coarsening.lean`).
+That theorem's only hypothesis is a nonnegative population, which every
+`ContactMatrix` already has.
 The assortative/disassortative kernels only commute with coarsening when the
 fibre map is order-preserving — see the regression test in `test/runtests.jl`.
+
+The result keeps the element type of `a` and `N`, with integers converted to
+floats, so it can be differentiated with respect to either. `Rational` input gives
+an exact `Rational` matrix.
 
 # Example
 ```julia
@@ -225,15 +231,19 @@ function proportionate_mixing(a::AbstractVector{<:Real}, N::AbstractVector{<:Rea
         "activity vector length $(length(a)) does not match partition with $n groups"))
     length(N) == n || throw(DimensionMismatch(
         "population length $(length(N)) does not match partition with $n groups"))
-    all(x -> isfinite(x) && x >= 0, a) ||
+    # The checks read values only: ForwardDiff's `Dual` compares its partials too, so
+    # `Dual(0, -1) >= 0` is false at a valid zero and `Dual(0, 1) > 0` is true.
+    all(_isvalid_entry, a) ||
         throw(ArgumentError("activity vector entries must be finite and non-negative"))
 
-    av = Float64.(a)
-    Nv = Float64.(N)
+    # Integers become floats; every other element type, AD number types included, is
+    # kept, so the result can be differentiated with respect to `a` and `N`.
+    av = eltype(a) <: Integer ? float.(a) : a
+    Nv = eltype(N) <: Integer ? float.(N) : N
     D = sum(av .* Nv)
-    D > 0 || throw(ArgumentError(
+    _ispositive_value(D) || throw(ArgumentError(
         "total activity Σ a_k·N_k must be positive"))
-    M = (av .* Nv) * transpose(av) ./ D
+    M = (av .* Nv) .* transpose(av) ./ D
     ContactMatrix(M, partition, Nv, MeanContacts())
 end
 
