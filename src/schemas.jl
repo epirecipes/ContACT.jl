@@ -120,12 +120,96 @@ OpenContactMatrixOb
 """
     OpenContactMatrix
 
-Structured cospan type for open contact matrices. When two open matrices share
-age groups at a boundary, they compose by summing contributions at shared groups.
+Structured cospan type for open contact matrices, composable along the groups
+they share at a boundary.
+
+Composition is the ACSet pushout, performed by Catlab's `oapply` over an
+undirected wiring diagram. Only `G` is exposed, so entries are never identified:
+the composite's entry set is the disjoint union of the parts', and a glued group
+carries one entry from each part. The contributions are added when a matrix is
+read back out with [`ContactMatrix`](@ref), not by the pushout itself.
+
+Build one with the `OpenContactMatrix(cm, legs...)` constructor documented below.
 """
 OpenContactMatrix
 
 const LabelledContactMatrix = ContactMatrixACSet{Float64, String, Float64}
+
+# ---------------------------------------------------------------------------
+# Building open contact matrices
+# ---------------------------------------------------------------------------
+
+"""
+    OpenContactMatrix(cm::ContactMatrix, legs...)
+
+Present `cm` as an open contact matrix — a structured cospan whose apex is the
+matrix and whose feet are the groups exposed for composition. Mirrors
+AlgebraicPetri's `Open(::AbstractPetriNet, legs...)`.
+
+Each argument is one leg (one interface), naming its groups by index, by label,
+or by Boolean mask, as elsewhere in the package; a bare index or label is taken
+as a singleton leg. With no legs, every group is exposed as its own leg, as in
+AlgebraicPetri.
+
+Composition glues along the legs and is additive on entries, so it is the
+partial-overlap generalisation of [`compose_matrices`](@ref) (`⊕`): when both
+matrices expose all of their groups against a common boundary, the composite
+*is* `a ⊕ b`. Populations and labels of glued groups must agree — Catlab rejects
+the composite otherwise, since the feet would not be equal.
+
+!!! warning "Additive semantics"
+    Summing at a shared group is right for matrices measuring *disjoint contact
+    channels* (settings, layers) over overlapping group sets. It double-counts if
+    the parts measure the *same* channel over overlapping group ranges — two
+    surveys covering adjacent age ranges are not composed by gluing them.
+    Group pairs that appear in no single part are zero in the composite: the
+    parts interact only through the shared boundary.
+
+The unit semantics tag does not survive the trip — the ACSet schema has no slot
+for it — so [`ContactMatrix`](@ref) requires it back on the way out. Since the
+conversions are linear and diagonal, additive composition is natural with
+respect to them: composing then reinterpreting equals reinterpreting then
+composing. Do not mix representations across the boxes of one diagram.
+
+Entries and populations keep their number types, so `Rational` input stays exact
+and ForwardDiff and ReverseDiff can differentiate through composition. Every open
+matrix stores them as `Real`, so boxes of different number types, such as a
+differentiated one and a constant one, can be glued; [`ContactMatrix`](@ref) reads
+the composite back with the promoted type of the numbers it holds.
+
+# Example
+```julia
+using Catlab: oapply, @relation   # `using Catlab` would also bring in Catlab's own `⊕`
+
+diagram = @relation (child, adult, elder) begin
+    home(child, adult)
+    work(adult, elder)
+end
+composite = oapply(diagram, [OpenContactMatrix(cm_home, "[0,18)", "[18,65)"),
+                             OpenContactMatrix(cm_work, "[18,65)", "65+")])
+total = ContactMatrix(composite, MeanContacts())
+```
+"""
+function OpenContactMatrix(cm::ContactMatrix, legs...)
+    n = n_groups(cm)
+    specs = isempty(legs) ? ntuple(identity, n) : legs
+    feet = map(spec -> FinFunction(_group_indices(cm, spec), n), specs)
+    # `oapply` needs every box to have the same type, whatever numbers each one holds.
+    acs = _fill_contact_acset!(ContactMatrixACSet{Real,String,Real}(), cm)
+    OpenContactMatrix{Real,String,Real}(acs, feet...)
+end
+
+"""
+    ContACT.Open(cm::ContactMatrix, legs...)
+
+Alias for [`OpenContactMatrix`](@ref), spelled as in AlgebraicPetri.
+
+Deliberately **not exported**: AlgebraicPetri exports `Open`, and ContACT is
+meant to sit alongside it in one pipeline, where two exported `Open`s would make
+the bare name ambiguous at every use site. Call it as `ContACT.Open`, or use
+`OpenContactMatrix`.
+"""
+const Open = OpenContactMatrix
 
 # ---------------------------------------------------------------------------
 # Constructors
@@ -188,8 +272,11 @@ end
 
 Convert a `ContactMatrix` to an ACSet representation.
 """
-function LabelledContactMatrix(cm::ContactMatrix)
-    acs = LabelledContactMatrix()
+LabelledContactMatrix(cm::ContactMatrix) = _fill_contact_acset!(LabelledContactMatrix(), cm)
+
+# Adds cm's groups, with their labels and populations, and its entries to an empty
+# contact-matrix ACSet, converting to the ACSet's attribute types.
+function _fill_contact_acset!(acs::ContactMatrixACSet, cm::ContactMatrix)
     n = n_groups(cm)
     M = matrix(cm)
     pop = population(cm)
@@ -212,6 +299,61 @@ function LabelledContactMatrix(cm::ContactMatrix)
 
     return acs
 end
+
+"""
+    ContactMatrix(acs::ContactMatrixACSet, semantics::UnitSemantics; dimension=:group)
+    ContactMatrix(sc::OpenContactMatrix, semantics::UnitSemantics; dimension=:group)
+
+Read a `ContactMatrix` back out of an ACSet, such as a composite of open
+matrices. On a matrix converted with [`LabelledContactMatrix`](@ref) it recovers
+the entries, populations and labels, but not the partition type (see below).
+
+Entries sharing a `(row, column)` group pair are **summed**, which is what makes
+this the reduction of a pushout: composition unions the entry sets rather than
+adding numbers, and the addition happens here. Pairs with no entry are zero.
+
+`semantics` is required, not defaulted: the schema carries no unit tag, so it
+cannot be recovered and guessing it would silently mislabel the result. The
+groups become a `CategoricalPartition` over their labels, under `dimension`, so
+a matrix built on an `AgePartition` comes back with labels such as `"[0,18)"`
+and is no longer accepted by `⊕` alongside the original.
+
+Duplicate group labels are rejected — in a composite they mean a boundary group
+was not exposed on both legs, so it was copied instead of glued.
+"""
+function ContactMatrix(acs::ContactMatrixACSet{V,L,P}, semantics::UnitSemantics;
+                       dimension::Symbol=:group) where {V<:Real,L,P<:Real}
+    for attr in (:Value, :Name, :Pop)
+        nparts(acs, attr) == 0 || throw(ArgumentError(
+            "ContactMatrix: ACSet has free $attr variables; attributes must be " *
+            "concrete values before a matrix can be read out"))
+    end
+
+    n = nparts(acs, :G)
+    n > 0 || throw(ArgumentError("ContactMatrix: ACSet has no groups"))
+
+    labels = String[string(l) for l in subpart(acs, :gname)]
+    allunique(labels) || throw(ArgumentError(
+        "ContactMatrix: group labels must be unique, got $(labels); duplicates in " *
+        "a composite mean a shared group was not exposed on both legs"))
+
+    values, pops = subpart(acs, :value), subpart(acs, :pop)
+    T = mapreduce(typeof, promote_type, values;
+                  init=mapreduce(typeof, promote_type, pops; init=Union{}))
+    M = zeros(T, n, n)
+    for e in parts(acs, :E)
+        i, j = subpart(acs, e, :row_group), subpart(acs, e, :col_group)
+        (1 <= i <= n && 1 <= j <= n) || throw(ArgumentError(
+            "ContactMatrix: entry $e has unset or out-of-range groups ($i, $j)"))
+        M[i, j] += values[e]
+    end
+
+    ContactMatrix(M, CategoricalPartition(dimension, labels),
+                  collect(T, pops), semantics)
+end
+
+ContactMatrix(sc::OpenContactMatrix, semantics::UnitSemantics; kwargs...) =
+    ContactMatrix(apex(sc), semantics; kwargs...)
 
 # ---------------------------------------------------------------------------
 # Functorial data migration for coarsening

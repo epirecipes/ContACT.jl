@@ -2676,6 +2676,54 @@ end
     end
 end
 
+# Open composition runs through Catlab's colimit code, which ForwardDiff and ReverseDiff
+# run on their own number types.
+@testset "Open composition derivatives on ForwardDiff and ReverseDiff" begin
+    overlap = @relation (child, adult, elder) begin
+        home(child, adult)
+        work(adult, elder)
+    end
+    d = (Mh=[5.0 2.0; 4.0 4.5], Mw=[5.0 6.0; 1.5 2.0],
+         ph=CategoricalPartition(:group, ["child", "adult"]),
+         pw=CategoricalPartition(:group, ["adult", "elder"]),
+         Nh=[100.0, 200.0], Nw=[200.0, 50.0], W=[1.0 2.0 3.0; 4.0 5.0 6.0; 7.0 8.0 9.0],
+         diagram=overlap)
+    glue(h, w, d) = ContactMatrix(oapply(d.diagram, [OpenContactMatrix(h, "child", "adult"),
+                                                     OpenContactMatrix(w, "adult", "elder")]),
+                                  MeanContacts())
+    # The composite is [5x 2x 0; 4x 4.5x+5 6; 0 1.5 2]. Only home depends on x, so the
+    # two boxes hold different number types, and the derivative is the W-weighted sum
+    # of home's entries.
+    entries(x, d) = sum(matrix(glue(ContactMatrix(d.Mh .* x[1], d.ph, d.Nh),
+                                    ContactMatrix(d.Mw, d.pw, d.Nw), d)) .* d.W)
+    # All three populations, with the adult one in both boxes. In ContactCounts entry
+    # (i, j) is M[i, j]·N[j], so the derivative for N[j] is Σᵢ W[i, j]·M[i, j].
+    pops(N, d) = sum(matrix(to_counts(glue(ContactMatrix(d.Mh, d.ph, N[1:2]),
+                                           ContactMatrix(d.Mw, d.pw, N[2:3]), d))) .* d.W)
+    N0 = [100.0, 200.0, 50.0]
+
+    backends = ["ForwardDiff" => DI.AutoForwardDiff(), "ReverseDiff" => DI.AutoReverseDiff()]
+    @testset "$name" for (name, backend) in backends
+        @test DI.gradient(entries, backend, [1.0], DI.Constant(d)) ≈ [47.5] rtol = 1e-12
+        @test DI.gradient(pops, backend, N0, DI.Constant(d)) ≈ [21.0, 63.5, 54.0] rtol = 1e-12
+    end
+
+    # A compiled tape gives the gradient at the point it is run at. The derivative of
+    # Σ (M[i, j]·N[j])² for N[j] is 2·N[j]·Σᵢ M[i, j]², with column sums of M² of
+    # [41, 96.5, 40], so it depends on the point.
+    squares(N) = sum(abs2, matrix(to_counts(glue(ContactMatrix(d.Mh, d.ph, N[1:2]),
+                                                 ContactMatrix(d.Mw, d.pw, N[2:3]), d))))
+    tape = ReverseDiff.compile(ReverseDiff.GradientTape(squares, N0))
+    moved = [80.0, 300.0, 70.0]
+    @test ReverseDiff.gradient!(zeros(3), tape, moved) ≈ 2 .* moved .* [41.0, 96.5, 40.0] rtol = 1e-12
+
+    # The adult population is differentiated in home and constant in work. A ForwardDiff
+    # number carries its derivative, so the two populations differ and the gluing fails.
+    one_sided(N) = sum(matrix(glue(ContactMatrix(d.Mh, d.ph, N),
+                                   ContactMatrix(d.Mw, d.pw, d.Nw), d)))
+    @test_throws ErrorException ForwardDiff.gradient(one_sided, d.Nh)
+end
+
 # Domain checks and zero-population guards read values only, so ForwardDiff does not
 # reject a valid zero because of its partials, and integer populations are summed as
 # floats.
@@ -3201,6 +3249,35 @@ end
         end
     end
 
+    # Open composition is ⊕'s partial-overlap generalisation, and is natural for
+    # the same reason: the representation isos are diagonal and linear, so they
+    # pass through a sum of entries. Glued populations agree by construction —
+    # the pushout rejects the composite otherwise — so no conversion sees a
+    # population it disagrees about.
+    @testset "open composition commutes with reinterpret_units" begin
+        overlap = @relation (child, adult, elder) begin
+            home(child, adult)
+            work(adult, elder)
+        end
+        home = ↔(ContactMatrix([5.0 2.0; 4.0 4.5],
+                               CategoricalPartition(:group, ["child", "adult"]),
+                               [100.0, 200.0]))
+        work = ↔(ContactMatrix([5.0 6.0; 1.5 2.0],
+                               CategoricalPartition(:group, ["adult", "elder"]),
+                               [200.0, 50.0]))
+        glue(h, w, s) = ContactMatrix(
+            oapply(overlap, [OpenContactMatrix(h, "child", "adult"),
+                             OpenContactMatrix(w, "adult", "elder")]), s)
+
+        for s in reps
+            lhs = glue(reinterpret_units(home, s), reinterpret_units(work, s), s)
+            rhs = reinterpret_units(glue(home, work, MeanContacts()), s)
+            @test matrix(lhs) ≈ matrix(rhs) atol=1e-10
+            @test typeof(lhs.semantics) == typeof(rhs.semantics)
+            @test population(lhs) ≈ population(rhs)
+        end
+    end
+
     @testset "heterogeneous stratify (⊗) commutes" begin
         for s in reps
             cs = [reinterpret_units(cm, s), reinterpret_units(cm2, s)]
@@ -3352,6 +3429,152 @@ end
 
         result = compose_uwd(diagram, sharers)
         @test result ≈ M_home + M_work
+    end
+
+    # Open matrices compose by pushout over their shared groups. Only G is
+    # exposed, so entries are unioned rather than added; the addition happens in
+    # the reduction back to a ContactMatrix. Both parts below are reciprocal on
+    # their own group set, built from a symmetric total-contact matrix.
+    @testset "Open contact matrices" begin
+        pop_home, pop_work = [100.0, 200.0], [200.0, 50.0]
+        # T_home = [500 400; 400 900], T_work = [1000 300; 300 100], divided by N_j.
+        M_home = [5.0 2.0; 4.0 4.5]
+        M_work = [5.0 6.0; 1.5 2.0]
+        home = ContactMatrix(M_home, CategoricalPartition(:group, ["child", "adult"]), pop_home)
+        work = ContactMatrix(M_work, CategoricalPartition(:group, ["adult", "elder"]), pop_work)
+
+        counts(cm) = matrix(cm) * Diagonal(population(cm))
+
+        # "adult" is exposed by both boxes, so the two matrices are glued there.
+        overlap = @relation (child, adult, elder) begin
+            home(child, adult)
+            work(adult, elder)
+        end
+        composite = oapply(overlap, [OpenContactMatrix(home, "child", "adult"),
+                                     OpenContactMatrix(work, "adult", "elder")])
+
+        @testset "pushout unions entries; reduction sums them" begin
+            @test nparts(apex(composite), :G) == 3
+            @test nparts(apex(composite), :E) == 8   # 4 + 4, nothing identified
+
+            total = ContactMatrix(composite, MeanContacts())
+            @test group_labels(total) == ["child", "adult", "elder"]
+            @test population(total) == [100.0, 200.0, 50.0]
+            # adult–adult is the only pair both parts contribute to: 4.5 + 5.0.
+            # child–elder is in neither part, so the parts interact only through
+            # the shared boundary.
+            @test matrix(total) ≈ [5.0 2.0 0.0
+                                   4.0 9.5 6.0
+                                   0.0 1.5 2.0] atol=1e-10
+            @test total.semantics isa MeanContacts
+        end
+
+        @testset "total contacts are additive" begin
+            total = ContactMatrix(composite, MeanContacts())
+            @test sum(counts(total)) ≈ sum(counts(home)) + sum(counts(work))
+        end
+
+        @testset "reciprocity preserved" begin
+            C = counts(ContactMatrix(composite, MeanContacts()))
+            @test C ≈ transpose(C) atol=1e-10
+        end
+
+        @testset "full overlap agrees with ⊕" begin
+            # Same partition on both boxes, every group exposed: the pushout
+            # degenerates to the elementwise sum, so it must reproduce ⊕ exactly.
+            age = AgePartition([0, 18, 65])
+            pop = [1000.0, 3000.0, 500.0]
+            a = ↔(ContactMatrix([2.0 1.0 0.5; 1.0 3.0 1.0; 0.5 1.0 1.5], age, pop))
+            b = ↔(ContactMatrix([0.5 0.2 0.1; 0.2 1.0 0.3; 0.1 0.3 0.4], age, pop))
+
+            shared = @relation (g1, g2, g3) begin
+                first(g1, g2, g3)
+                second(g1, g2, g3)
+            end
+            glued = oapply(shared, [OpenContactMatrix(a), OpenContactMatrix(b)])
+            reduced = ContactMatrix(glued, MeanContacts())
+
+            @test matrix(reduced) ≈ matrix(a ⊕ b) atol=1e-10
+            @test population(reduced) ≈ population(a ⊕ b)
+            @test group_labels(reduced) == group_labels(a ⊕ b)
+        end
+
+        @testset "glued groups must agree on population and label" begin
+            wrong_pop = ContactMatrix(M_work, CategoricalPartition(:group, ["adult", "elder"]),
+                                      [999.0, 50.0])
+            @test_throws ErrorException oapply(
+                overlap, [OpenContactMatrix(home, "child", "adult"),
+                          OpenContactMatrix(wrong_pop, "adult", "elder")])
+
+            # Exposed by index, so the leg resolves and the mismatch is caught by
+            # the colimit rather than by label lookup.
+            wrong_label = ContactMatrix(M_work, CategoricalPartition(:group, ["ADULT", "elder"]),
+                                        pop_work)
+            @test_throws ErrorException oapply(
+                overlap, [OpenContactMatrix(home, "child", "adult"),
+                          OpenContactMatrix(wrong_label, 1, 2)])
+        end
+
+        @testset "unglued duplicate labels are rejected on reduction" begin
+            # Same two matrices, but "adult" left unexposed on both sides: the
+            # colimit copies it instead of gluing, which is not a partition.
+            disjoint = @relation (a, b, c, d) begin
+                home(a, b)
+                work(c, d)
+            end
+            copied = oapply(disjoint, [OpenContactMatrix(home, "child", "adult"),
+                                       OpenContactMatrix(work, "adult", "elder")])
+            @test_throws ArgumentError ContactMatrix(copied, MeanContacts())
+        end
+
+        @testset "leg specification" begin
+            # Labels and indices name the same groups.
+            @test legs(OpenContactMatrix(home, "child", "adult")) ==
+                  legs(OpenContactMatrix(home, 1, 2))
+            # No legs: every group exposed on its own, as in AlgebraicPetri.
+            @test length(legs(OpenContactMatrix(home))) == n_groups(home)
+            @test ContACT.Open === OpenContactMatrix
+
+            @test_throws ArgumentError OpenContactMatrix(home, "teenager")
+            @test_throws ArgumentError OpenContactMatrix(home, 3)
+        end
+
+        @testset "number types" begin
+            exact_home = ContactMatrix(Rational{Int}[5 2; 4 9//2],
+                                       CategoricalPartition(:group, ["child", "adult"]), [100, 200])
+            exact_work = ContactMatrix(Rational{Int}[5 6; 3//2 2],
+                                       CategoricalPartition(:group, ["adult", "elder"]), [200, 50])
+            glue(h, w) = ContactMatrix(oapply(overlap, [OpenContactMatrix(h, "child", "adult"),
+                                                        OpenContactMatrix(w, "adult", "elder")]),
+                                       MeanContacts())
+            @test eltype(matrix(ContactMatrix(composite, MeanContacts()))) == Float64
+            exact = glue(exact_home, exact_work)
+            @test eltype(matrix(exact)) == Rational{Int}
+            @test matrix(exact) == Rational{Int}[5 2 0; 4 19//2 6; 0 3//2 2]
+            # Boxes of different number types glue, and the composite has their
+            # promoted type.
+            mixed = glue(exact_home, work)
+            @test eltype(matrix(mixed)) == Float64
+            @test matrix(mixed) == matrix(ContactMatrix(composite, MeanContacts()))
+        end
+
+        @testset "ACSet round trip" begin
+            back = ContactMatrix(LabelledContactMatrix(home), MeanContacts())
+            @test matrix(back) == matrix(home)
+            @test population(back) == population(home)
+            @test group_labels(back) == group_labels(home)
+            # The schema carries no unit tag, so it cannot be defaulted.
+            @test_throws MethodError ContactMatrix(LabelledContactMatrix(home))
+
+            # The schema stores labels, not partitions, so an age partition comes
+            # back as a categorical one over the same labels.
+            aged = ContactMatrix([2.0 1.0; 1.0 3.0], AgePartition([0, 18]), [100.0, 200.0])
+            aged_back = ContactMatrix(LabelledContactMatrix(aged), MeanContacts())
+            @test matrix(aged_back) == matrix(aged)
+            @test group_labels(aged_back) == group_labels(aged)
+            @test aged_back.partition isa CategoricalPartition
+            @test_throws ArgumentError aged ⊕ aged_back
+        end
     end
 end
 

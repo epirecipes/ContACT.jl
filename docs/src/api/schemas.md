@@ -19,6 +19,7 @@ LabelledContactMatrix
 ```@docs
 OpenContactMatrixOb
 OpenContactMatrix
+ContACT.Open
 ```
 
 ## Data Migration
