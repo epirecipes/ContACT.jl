@@ -2676,6 +2676,72 @@ end
     end
 end
 
+# Building a matrix from an activity vector keeps the input's number type, so the lift
+# can be differentiated with respect to the activity and the population.
+@testset "Proportionate mixing derivatives on every AD backend" begin
+    q = CategoricalPartition(:activity, ["q1", "q2", "q3"])
+    a0, N0 = [0.5, 1.5, 2.0], [100.0, 30.0, 60.0]
+
+    # Integers become floats, and other number types are kept. Over ℚ the lift is exact,
+    # and each column of the matrix sums to that group's activity.
+    @test eltype(matrix(proportionate_mixing([1, 3, 4], [100, 30, 60], q))) == Float64
+    exact = proportionate_mixing(Rational.(a0), Rational.(N0), q)
+    @test eltype(matrix(exact)) == Rational{Int}
+    @test vec(sum(matrix(exact); dims=1)) == Rational.(a0)
+
+    # `op` is applied to the lift. The data go through DI.Constant rather than being
+    # captured: Enzyme cannot prove a closure over local variables read-only.
+    data(op, W; partition=q) = (a=a0, N=N0, partition=partition, op=op, W=W)
+    activity(a, d) = sum(matrix(d.op(proportionate_mixing(a, d.N, d.partition))) .* d.W)
+    pops(N, d) = sum(matrix(d.op(proportionate_mixing(d.a, N, d.partition))) .* d.W)
+    central(F, x, d) = [(F(x .+ 1e-6 .* (eachindex(x) .== k), d) -
+                         F(x .- 1e-6 .* (eachindex(x) .== k), d)) / 2e-6 for k in eachindex(x)]
+
+    W = [1.0 2.0 3.0; 4.0 5.0 6.0; 7.0 8.0 9.0]
+    plain = data(identity, W)
+    # The lift is reciprocal, so ↔ fixes it and fixes its derivative too.
+    symmetrised = data(↔, W)
+    # An AgePartition holds floating-point limits, so Enzyme needs runtime activity.
+    aged = data(identity, W; partition=AgePartition([0, 18, 65]))
+    # Gate A on the map onto one group (`weightedCoarsen_proportionate_nonneg`): the
+    # coarsened lift is the lift of the coarsened activity, a single entry holding the
+    # population-weighted mean activity ā = Σ aₖNₖ / Σ Nₖ. Hence ∂ā/∂a = N / ΣN and
+    # ∂ā/∂N = (a - ā) / ΣN, exactly.
+    one_group = PartitionMap(q, CategoricalPartition(:activity, ["all"]), [1, 1, 1])
+    coarse = data(Base.Fix2(↓, one_group), ones(1, 1))
+    ā = sum(a0 .* N0) / sum(N0)
+
+    backends = [
+        "ForwardDiff" => DI.AutoForwardDiff(),
+        "ReverseDiff" => DI.AutoReverseDiff(),
+        "Mooncake" => DI.AutoMooncake(),
+        "Enzyme, reverse mode" => DI.AutoEnzyme(mode=Enzyme.Reverse),
+        "Enzyme, forward mode" => DI.AutoEnzyme(mode=Enzyme.Forward),
+    ]
+    runtime(backend) = backend isa DI.AutoEnzyme ?
+        DI.AutoEnzyme(mode=Enzyme.set_runtime_activity(backend.mode)) : backend
+    @testset "$name" for (name, backend) in backends
+        for (F, x) in ((activity, a0), (pops, N0))
+            g = DI.gradient(F, backend, x, DI.Constant(plain))
+            @test g ≈ central(F, x, plain) rtol = 1e-6
+            @test DI.gradient(F, backend, x, DI.Constant(symmetrised)) ≈ g rtol = 1e-10
+            @test DI.gradient(F, runtime(backend), x, DI.Constant(aged)) ≈ g rtol = 1e-12
+        end
+        @test DI.gradient(activity, backend, a0, DI.Constant(coarse)) ≈ N0 ./ sum(N0) rtol = 1e-12
+        @test DI.gradient(pops, backend, N0, DI.Constant(coarse)) ≈ (a0 .- ā) ./ sum(N0) rtol = 1e-10
+        # A zero activity is valid, and the derivative there is the same.
+        @test DI.gradient(activity, backend, [0.0, 1.5, 2.0], DI.Constant(coarse)) ≈
+              N0 ./ sum(N0) rtol = 1e-12
+    end
+
+    # DifferentiationInterface does not compile a ReverseDiff tape when given constant
+    # data, so the compiled tape is tested directly, recorded at one point and run at another.
+    tape = ReverseDiff.compile(ReverseDiff.GradientTape(a -> activity(a, plain), a0))
+    moved = [1.2, 0.3, 0.9]
+    @test ReverseDiff.gradient!(similar(moved), tape, moved) ≈
+          central(activity, moved, plain) rtol = 1e-6
+end
+
 # Open composition runs through Catlab's colimit code, which ForwardDiff and ReverseDiff
 # run on their own number types.
 @testset "Open composition derivatives on ForwardDiff and ReverseDiff" begin

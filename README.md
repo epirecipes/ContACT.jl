@@ -399,8 +399,9 @@ These derivatives are tested on every backend listed above:
 | `coarsen` (`↓`), in `MeanContacts` and `ContactCounts` | the entries of the contact matrix, and its population, including a population that reaches zero from above while its group's contact column stays zero |
 | `refine` (`↑`), in `MeanContacts` and `ContactCounts` | the entries of the coarse matrix, and the split of the fine population |
 | `transport_population`, in all three representations | the target population, including at the source population itself |
+| `proportionate_mixing` | the activity vector and the population |
 
-The last four rows differentiate through building the `ContactMatrix`. With Enzyme
+The last five rows differentiate through building the `ContactMatrix`. With Enzyme
 this needs runtime activity when the partition holds floating-point data, such as an
 `AgePartition`'s age limits or a `CategoricalPartition` with numeric levels, because the
 `ContactMatrix` keeps that fixed data next to the values being differentiated.
