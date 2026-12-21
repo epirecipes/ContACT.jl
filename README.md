@@ -85,8 +85,9 @@ CategoricalInterventions.jl also exports a `⊕`, which composes intervention pr
 and is a different operation. It is associative, with the empty program as identity,
 but not commutative in general, and it throws when two interventions on the same
 target overlap in time with no rule for combining them. The two are separate functions,
-so with both packages loaded by `using`, a bare `⊕` is an error. Use
-`import ContACT: ⊕` for contact matrices, or write `ContACT.:⊕(a, b)`.
+so with both packages loaded by `using`, a bare `⊕` is an error. The same happens
+with `using Catlab`, which exports its own `⊕`. Use `import ContACT: ⊕` for contact
+matrices, or write `ContACT.:⊕(a, b)`.
 
 `⊗` is Kronecker stratification of a contact matrix, not the slice-category pullback
 used to stratify an epidemic model. Model stratification belongs to AlgebraicPetri's
@@ -165,6 +166,11 @@ A `ContactMatrix` bundles:
 - **Constrained partial-data lifts** (via `SourceStratifiedContactMatrix` and `ConstrainedGeneralizedLift`): reconstruct product matrices constrained by participant-side covariates, coarsening, and reciprocity
 - **Symmetrisation**: idempotent endomorphism preserving reciprocity
 - **Setting composition**: commutative monoid structure (additive)
+- **Open composition** (via `OpenContactMatrix` and Catlab's `oapply`): adds matrices
+  whose group sets only partly overlap, by gluing them along their shared groups. When
+  both cover the same groups the result is `⊕`, and glued groups must agree on
+  population and label. The sum suits separate settings over overlapping groups; it
+  double-counts two surveys of the same contacts over overlapping age ranges
 - **Population transport** (via `transport_population`): changes the population at a
   fixed partition while holding each pair's total contacts fixed. On strictly positive
   populations it satisfies identity, composition and inverse laws, and it commutes
@@ -415,6 +421,16 @@ column is held at zero as its population reaches zero. If the column vanishes to
 with the population, as in a one-group matrix `M = [t;;]` with population `[t]`, the
 coarsened value is `t` for `t > 0` with right derivative 1, but AD returns 0 at `t = 0`.
 
+Open composition, from `OpenContactMatrix` through `oapply` to reading the composite
+back with `ContactMatrix`, can be differentiated with ForwardDiff and ReverseDiff
+(with or without a compiled tape), with respect to the entries and populations of its
+parts. Parts holding different number types, such as a differentiated one and a
+constant one, can be glued. A population glued across two parts must be differentiated
+in both or in neither. If it is differentiated in only one, ForwardDiff rejects the
+composite, because the two populations differ in their derivatives. ReverseDiff
+compares values only, so it accepts the composite, and the derivative then depends on
+which part the glued population is read from. Mooncake and Enzyme cannot differentiate
+open composition, because the gluing runs through Catlab's colimit code.
 
 R₀ and the type-reproduction number are spectral radii of a next-generation matrix `K`, not of the contact matrix. The spectral radius `ρ` of the contact matrix in the operator table is proportional to R₀, with `R₀ = transmissibility / recovery_rate · ρ`.
 
